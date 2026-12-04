@@ -40,9 +40,19 @@ pub struct HookArgs {
 #[derive(Debug, Subcommand)]
 pub enum HookCommand {
     /// Register the current session on the bus at session start
-    SessionStart(HookHarnessArgs),
+    SessionStart(HookSessionStartArgs),
     /// Deregister the current session from the bus at session end
     SessionEnd(HookHarnessArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct HookSessionStartArgs {
+    /// Agent harness invoking this hook
+    #[arg(long, value_enum)]
+    pub harness: HookHarness,
+    /// Skip registration and output a no-op if this session is already registered
+    #[arg(long)]
+    pub only_if_unregistered: bool,
 }
 
 #[derive(Debug, Args)]

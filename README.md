@@ -114,11 +114,11 @@ Marks `<me>` as no longer active on the bus so `list` stays clean. Pass `--purge
 ### `hook`
 
 ```bash
-agent-bus hook session-start --harness agy|claude
+agent-bus hook session-start --harness agy|claude [--only-if-unregistered]
 agent-bus hook session-end --harness agy|claude
 ```
 
-Lifecycle hook entrypoints for Antigravity and Claude Code. `session-start` reads optional hook JSON from stdin, skips Antigravity subagents and non-interactive Claude Code runs, registers the session with a derived peer name (e.g. `agy-agent-bus-3d99`), and emits the harness-appropriate startup reminder. `session-end` deregisters the session cleanly. Set `AGENT_BUS_DISABLE=1` (or `true`) to opt out for a session.
+Lifecycle hook entrypoints for Antigravity and Claude Code. `session-start` reads optional hook JSON from stdin, skips Antigravity subagents and non-interactive Claude Code runs, registers the session with a derived peer name (e.g. `agy-agent-bus-3d99`), and emits the harness-appropriate startup reminder. Pass `--only-if-unregistered` (e.g. from Antigravity's `PreInvocation` hook) to exit as a no-op when a peer with the same `session_id` is already registered. `session-end` deregisters the session cleanly. Set `AGENT_BUS_DISABLE=1` (or `true`) to opt out for a session.
 
 ## Exit codes
 
@@ -166,10 +166,19 @@ You can configure Antigravity and Claude Code to automatically register every in
         "command": "~/.local/bin/agent-bus hook session-start --harness agy",
         "timeout": 5
       }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "~/.local/bin/agent-bus hook session-start --harness agy --only-if-unregistered",
+        "timeout": 5
+      }
     ]
   }
 }
 ```
+
+The optional `PreInvocation` entry with `--only-if-unregistered` lets already-open Antigravity sessions auto-join on their next turn without re-injecting on subsequent turns.
 
 ### Claude Code (`~/.claude/settings.json`)
 

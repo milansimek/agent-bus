@@ -967,6 +967,109 @@ fn hook_session_start_and_end_claude_registers_writes_env_and_cleans_up() {
     assert_eq!(list_after_end["peers"].as_array().unwrap().len(), 0);
 }
 
+#[test]
+fn hook_session_start_only_if_unregistered_skips_already_registered_session() {
+    let bus = TempBusDir::new("hook-only-if-unregistered");
+
+    // 1) First call registers the peer and outputs non-empty injectSteps.
+    let mut cmd_first = bus.cmd();
+    cmd_first.args([
+        "hook",
+        "session-start",
+        "--harness",
+        "agy",
+        "--only-if-unregistered",
+    ]);
+    let out_first = run_with_stdin(
+        &mut cmd_first,
+        br#"{"conversationId":"abcd1234-5678","workspacePaths":["/home/user/agent-bus"]}"#,
+    );
+    assert!(
+        out_first.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out_first.stderr)
+    );
+    let first_json: Value =
+        serde_json::from_slice(&out_first.stdout).expect("parse first agy hook json");
+    let inject_steps = first_json["injectSteps"]
+        .as_array()
+        .expect("injectSteps array");
+    assert!(!inject_steps.is_empty());
+
+    let (_, list_after_first) = bus.run_json(&["list", "--all", "--json"]);
+    let peers_first = list_after_first["peers"].as_array().unwrap();
+    assert_eq!(peers_first.len(), 1);
+    assert_eq!(peers_first[0]["name"], "agy-agent-bus-abcd");
+    assert_eq!(peers_first[0]["session_id"], "abcd1234-5678");
+
+    // 2) Second call with the same conversationId outputs {} (no injectSteps) and keeps peer count at 1.
+    let mut cmd_second = bus.cmd();
+    cmd_second.args([
+        "hook",
+        "session-start",
+        "--harness",
+        "agy",
+        "--only-if-unregistered",
+    ]);
+    let out_second = run_with_stdin(
+        &mut cmd_second,
+        br#"{"conversationId":"abcd1234-5678","workspacePaths":["/home/user/agent-bus"]}"#,
+    );
+    assert!(out_second.status.success());
+    assert_eq!(String::from_utf8_lossy(&out_second.stdout).trim(), "{}");
+
+    let (_, list_after_second) = bus.run_json(&["list", "--all", "--json"]);
+    assert_eq!(list_after_second["peers"].as_array().unwrap().len(), 1);
+
+    // 3) Session previously registered manually under a different peer name with the same session_id is also skipped.
+    let (reg_out, _) = bus.run_json(&[
+        "register",
+        "agy-custom",
+        "--kind",
+        "agy",
+        "--session-id",
+        "manual-9999-sess",
+        "--json",
+    ]);
+    assert!(reg_out.status.success());
+
+    let mut cmd_manual = bus.cmd();
+    cmd_manual.args([
+        "hook",
+        "session-start",
+        "--harness",
+        "agy",
+        "--only-if-unregistered",
+    ]);
+    let out_manual = run_with_stdin(
+        &mut cmd_manual,
+        br#"{"conversationId":"manual-9999-sess","workspacePaths":["/home/user/other-repo"]}"#,
+    );
+    assert!(out_manual.status.success());
+    assert_eq!(String::from_utf8_lossy(&out_manual.stdout).trim(), "{}");
+
+    let (_, list_after_manual) = bus.run_json(&["list", "--all", "--json"]);
+    assert_eq!(list_after_manual["peers"].as_array().unwrap().len(), 2);
+
+    // 4) Claude harness also skips silently (empty stdout) when session_id is already registered.
+    let mut cmd_claude = bus.cmd();
+    cmd_claude.args([
+        "hook",
+        "session-start",
+        "--harness",
+        "claude",
+        "--only-if-unregistered",
+    ]);
+    let out_claude = run_with_stdin(
+        &mut cmd_claude,
+        br#"{"session_id":"manual-9999-sess","cwd":"/home/user/other-repo"}"#,
+    );
+    assert!(out_claude.status.success());
+    assert!(out_claude.stdout.is_empty());
+    let (_, list_after_claude) = bus.run_json(&["list", "--all", "--json"]);
+    assert_eq!(list_after_claude["peers"].as_array().unwrap().len(), 2);
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn wait_does_not_busy_loop_while_idle() {

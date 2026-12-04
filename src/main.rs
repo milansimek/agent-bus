@@ -8,9 +8,9 @@ use bus::{
 };
 use clap::Parser;
 use cli::{
-    Cli, Command, HookArgs, HookCommand, HookHarness, LeaveArgs, LeaveOutput, ListArgs,
-    ListOutput, MessagesOutput, PeerListEntry, ReadArgs, RegisterArgs, RegisterOutput, SendArgs,
-    SendOutput, WaitArgs, WaitTimeoutOutput, print_json, print_messages_human,
+    Cli, Command, HookArgs, HookCommand, HookHarness, HookSessionStartArgs, LeaveArgs, LeaveOutput,
+    ListArgs, ListOutput, MessagesOutput, PeerListEntry, ReadArgs, RegisterArgs, RegisterOutput,
+    SendArgs, SendOutput, WaitArgs, WaitTimeoutOutput, print_json, print_messages_human,
 };
 use notify::{RecursiveMode, Watcher};
 use std::fs::OpenOptions;
@@ -519,12 +519,13 @@ fn emit_hook_noop(harness: HookHarness) -> ExitCode {
 
 fn cmd_hook(args: HookArgs) -> Result<ExitCode, String> {
     match args.action {
-        HookCommand::SessionStart(h) => cmd_hook_session_start(h.harness),
+        HookCommand::SessionStart(args) => cmd_hook_session_start(args),
         HookCommand::SessionEnd(h) => cmd_hook_session_end(h.harness),
     }
 }
 
-fn cmd_hook_session_start(harness: HookHarness) -> Result<ExitCode, String> {
+fn cmd_hook_session_start(args: HookSessionStartArgs) -> Result<ExitCode, String> {
+    let harness = args.harness;
     let input = read_hook_stdin();
     if is_bus_disabled() {
         return Ok(emit_hook_noop(harness));
@@ -547,9 +548,19 @@ fn cmd_hook_session_start(harness: HookHarness) -> Result<ExitCode, String> {
     let cwd = input.cwd.unwrap_or_else(default_cwd);
     let session_id = input.session_id.or(detected.session_id);
     let title = detected.title;
-    let peer_name = detect::derive_peer_name(kind, &cwd, session_id.as_deref());
 
     let bus = Bus::open_default()?;
+    if args.only_if_unregistered
+        && let Some(ref sid) = session_id
+        && bus
+            .list_peers()?
+            .iter()
+            .any(|peer| peer.session_id.as_deref() == Some(sid.as_str()))
+    {
+        return Ok(emit_hook_noop(harness));
+    }
+
+    let peer_name = detect::derive_peer_name(kind, &cwd, session_id.as_deref());
     let (record, _latest_id) = bus.register_peer(&peer_name, kind, Some(cwd), session_id, title)?;
     let cursor = record.cursor;
 
