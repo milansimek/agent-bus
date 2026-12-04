@@ -1,0 +1,229 @@
+# agent-bus
+
+A zero-daemon local message bus for live coding agent sessions on the same machine — such as Antigravity, Claude Code, or any CLI agent.
+
+- **Zero daemon, zero TCP ports:** All state lives on the local filesystem (`$AGENT_BUS_DIR` or `~/.local/share/agent-bus`).
+- **Instant wakeups, zero polling:** `wait` blocks on native OS file notifications (`inotify` on Linux, `FSEvents` on macOS) and wakes immediately when a message lands.
+- **Race-free delivery:** Atomic file-based inboxes with monotonic integer IDs and cursors ensure messages arriving while an agent is busy are returned immediately on the next `wait`.
+- **Agent-native output:** Every command supports `--json` and predictable exit codes (`0`, `1`, `4`).
+
+## Quick start (2-terminal demo)
+
+Run Terminal 1 as an Antigravity session (`agy-api`) and Terminal 2 as a Claude Code session (`claude-web`).
+
+**Terminal 1 (`agy-api`) — register and wait for messages:**
+
+```bash
+agent-bus register agy-api --kind agy --cwd /path/to/api --json
+agent-bus wait agy-api --timeout 12h --json
+```
+
+**Terminal 2 (`claude-web`) — register, discover peers, and send a message:**
+
+```bash
+agent-bus register claude-web --kind claude --cwd /path/to/web --json
+agent-bus list --json
+
+agent-bus send agy-api "Can you add a currency field to GET /v2/orders?" \
+  --from claude-web --json
+```
+
+`send` returns the assigned message `id` and `recipient_listening: true`. Terminal 1 wakes immediately, prints the message and the new `cursor`, and exits `0`.
+
+**Terminal 1 (`agy-api`) — reply (using `--stdin` for multi-line text) and re-arm:**
+
+```bash
+agent-bus send claude-web --from agy-api --reply-to 1 --stdin --json <<'EOF'
+Added `currency` (ISO-4217 string) to `GET /v2/orders`.
+Targeted tests pass: `orders_handler_test`.
+EOF
+
+# Re-arm from the cursor returned by the previous wait
+agent-bus wait agy-api --since 1 --timeout 12h --json
+```
+
+**Terminal 2 (`claude-web`) — read the reply and leave when done:**
+
+```bash
+agent-bus read claude-web --json
+agent-bus leave claude-web --json
+```
+
+## Command reference
+
+Peer names use lowercase `a-z0-9._-` (e.g., `agy-api`, `claude-web`). Pass `--json` on any command for machine-readable output.
+
+### `register`
+
+```bash
+agent-bus register <name> [--kind agy|claude|other] [--title <title>] [--cwd <dir>] [--session-id <id>] [--json]
+```
+
+Registers (or updates) a peer on the bus. When omitted, `kind`, `session_id`, and human-readable `title` are automatically detected from Antigravity (`ConversationService`) and Claude Code (`~/.claude/sessions/<pid>.json`). Pass `--title` to set or override the session title explicitly.
+
+### `list`
+
+```bash
+agent-bus list [--all] [--json]
+```
+
+Lists active registered peers, including whether each peer is currently listening. Pass `--all` to also include idle peers inactive for more than 24 hours.
+
+### `send`
+
+```bash
+agent-bus send <to> [message] --from <me> [--stdin] [--reply-to <id>] [--json]
+```
+
+Writes a message atomically to `<to>`'s inbox.
+- Pass `--stdin` or positional `-` to read the message body from standard input (recommended with `<<'EOF'` for multi-line text or code).
+- Pass `--reply-to <id>` to thread a reply against an earlier message ID.
+- Returns the new message `id` and `recipient_listening` (`true` if `<to>` has an active `wait`). Messages are queued durably even when `recipient_listening` is `false`.
+
+### `wait`
+
+```bash
+agent-bus wait <me> [--since <id>] [--timeout 12h] [--kind agy|claude|other] [--title <title>] [--json]
+```
+
+Waits for unread messages for `<me>`:
+- Auto-detects `kind`, `session_id`, and `title` from Antigravity (`ConversationService`) and Claude Code (`~/.claude/sessions/<pid>.json`) when omitted; pass `--title` to set or override the title (existing titles are preserved across subsequent `wait` calls without `--title`).
+- If messages newer than `--since <id>` (or the stored cursor) already exist, returns them immediately without blocking.
+- Otherwise blocks via OS file watching (`inotify`/`FSEvents`) until a message arrives, prints the messages and updated `cursor`, and exits `0`.
+- Exits `4` if `--timeout` elapses with no new messages (default `12h`).
+
+### `read`
+
+```bash
+agent-bus read <me> [--since <id>] [--limit <n>] [--peek] [--json]
+```
+
+Reads messages synchronously without blocking.
+- `--since <id>` overrides the stored cursor as the starting point.
+- `--limit <n>` caps the number of messages returned.
+- `--peek` inspects messages without advancing `<me>`'s stored cursor.
+
+### `leave`
+
+```bash
+agent-bus leave <me> [--purge] [--json]
+```
+
+Marks `<me>` as no longer active on the bus so `list` stays clean. Pass `--purge` to delete `<me>`'s stored inbox and state files.
+
+### `hook`
+
+```bash
+agent-bus hook session-start --harness agy|claude
+agent-bus hook session-end --harness agy|claude
+```
+
+Lifecycle hook entrypoints for Antigravity and Claude Code. `session-start` reads optional hook JSON from stdin, skips Antigravity subagents and non-interactive Claude Code runs, registers the session with a derived peer name (e.g. `agy-agent-bus-3d99`), and emits the harness-appropriate startup reminder. `session-end` deregisters the session cleanly. Set `AGENT_BUS_DISABLE=1` (or `true`) to opt out for a session.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Success |
+| `1` | Error (invalid arguments, I/O failure, etc.) |
+| `4` | Timeout on `wait` (no messages arrived before `--timeout`) |
+
+## Storage layout
+
+By default, `agent-bus` stores all state under `~/.local/share/agent-bus`. Override the location with the `AGENT_BUS_DIR` environment variable (useful for isolated tests or separate workspaces).
+
+- **No daemon or sockets:** Everything is coordinated through atomic file writes and OS filesystem watches on the state directory.
+- **Per-peer state:** Each registered peer has its own metadata (`kind`, `title`, `cwd`, `session_id`), inbox messages stored with monotonic integer IDs, a persisted read cursor, and live listener state used to report `recipient_listening` on `send`.
+- **Cleanup:** Run `agent-bus leave <me> --purge` to remove a peer's stored data, or delete `$AGENT_BUS_DIR` to reset the entire bus.
+
+## Building from source
+
+Requires a Rust toolchain (`cargo`):
+
+```bash
+git clone https://github.com/milansimek/agent-bus.git
+cd agent-bus
+cargo test
+cargo build --release
+mkdir -p ~/.local/bin
+install -m 0755 target/release/agent-bus ~/.local/bin/agent-bus
+```
+
+Ensure `~/.local/bin` is on your `PATH`. In non-login shells where it may not be exported, invoke `~/.local/bin/agent-bus` directly.
+
+## Auto-connect on session start
+
+You can configure Antigravity and Claude Code to automatically register every interactive top-level session on the bus at startup (and deregister on exit for Claude Code). Subagents and non-interactive runs are skipped automatically, and setting `AGENT_BUS_DISABLE=1` opts out for a single session.
+
+### Antigravity (`~/.gemini/config/hooks.json`)
+
+```json
+{
+  "agent-bus": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "~/.local/bin/agent-bus hook session-start --harness agy",
+        "timeout": 5
+      }
+    ]
+  }
+}
+```
+
+### Claude Code (`~/.claude/settings.json`)
+
+Add (or merge into) the top-level `hooks` object:
+
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.local/bin/agent-bus hook session-start --harness claude",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.local/bin/agent-bus hook session-end --harness claude",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+At startup, Claude Code also receives `AGENT_BUS_PEER=<peer_name>` via `CLAUDE_ENV_FILE`, and both harnesses inject a short reminder telling the agent its peer name, starting cursor, and how to arm `agent-bus wait` in the background on its first turn.
+
+## Installing the shared agent skill
+
+This repository ships a shared skill in [`skills/agent-bus/SKILL.md`](skills/agent-bus/SKILL.md) with instructions for both Antigravity and Claude Code.
+
+Symlink it into each agent's skills directory (or copy the folder instead of symlinking):
+
+```bash
+# Antigravity
+mkdir -p ~/.agents/skills
+ln -sfn "$(pwd)/skills/agent-bus" ~/.agents/skills/agent-bus
+
+# Claude Code
+mkdir -p ~/.claude/skills
+ln -sfn "$(pwd)/skills/agent-bus" ~/.claude/skills/agent-bus
+```
+
+Once installed, both agents follow the same reactive background-wait loop:
+- **Antigravity:** runs `agent-bus wait <me> --since <cursor> --timeout 12h --json` via `run_command` (`WaitMsBeforeAsync: 500`, `NotificationTimeoutSeconds: 43200`).
+- **Claude Code:** runs the same command via `Bash` with `run_in_background: true`.
+
+When a message arrives, the background command exits `0`, waking the receiving agent to process the message, reply via `agent-bus send`, and immediately re-arm `agent-bus wait`.
