@@ -966,3 +966,58 @@ fn hook_session_start_and_end_claude_registers_writes_env_and_cleans_up() {
     let (_, list_after_end) = bus.run_json(&["list", "--all", "--json"]);
     assert_eq!(list_after_end["peers"].as_array().unwrap().len(), 0);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn wait_does_not_busy_loop_while_idle() {
+    let bus = TempBusDir::new("idle-cpu");
+    let child = bus
+        .cmd()
+        .args(["wait", "idle-peer", "--timeout", "10s", "--json"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn idle wait");
+
+    let pid = child.id();
+    // Wait until the peer is listening, then let it idle for 500ms.
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let (_, list) = bus.run_json(&["list", "--json"]);
+        if list["peers"]
+            .as_array()
+            .is_some_and(|p| p.iter().any(|x| x["name"] == "idle-peer" && x["status"] == "listening"))
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "idle-peer did not enter listening state");
+        thread::sleep(Duration::from_millis(10));
+    }
+
+    let read_cpu_ticks = |pid: u32| -> u64 {
+        let stat = fs::read_to_string(format!("/proc/{pid}/stat")).expect("read /proc/pid/stat");
+        let after_comm = stat.rfind(')').expect("closing paren in stat") + 2;
+        let fields: Vec<&str> = stat[after_comm..].split_whitespace().collect();
+        // After state (idx 0): utime is idx 11, stime is idx 12.
+        let utime: u64 = fields[11].parse().expect("parse utime");
+        let stime: u64 = fields[12].parse().expect("parse stime");
+        utime + stime
+    };
+
+    let t0 = read_cpu_ticks(pid);
+    thread::sleep(Duration::from_millis(500));
+    let t1 = read_cpu_ticks(pid);
+
+    // Cleanly wake it via send so we also confirm inotify still wakes after filtering Access events.
+    let (send_out, _) = bus.run_json(&["send", "idle-peer", "wake up", "--from", "tester", "--json"]);
+    assert!(send_out.status.success());
+    let out = child.wait_with_output().expect("wait child");
+    assert_eq!(out.status.code(), Some(0));
+
+    let delta_ticks = t1.saturating_sub(t0);
+    // At 100 Hz (USER_HZ), 500ms of busy-looping burns ~45-50+ ticks; sleeping on inotify burns 0.
+    assert!(
+        delta_ticks <= 5,
+        "wait busy-looped while idle: consumed {delta_ticks} CPU ticks over 500ms wall time"
+    );
+}

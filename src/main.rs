@@ -262,9 +262,25 @@ fn cmd_wait(bus: &Bus, args: WaitArgs) -> Result<ExitCode, String> {
     }
 
     // Start watching BEFORE entering wait and BEFORE initial scan so no rename can be missed.
+    // Ignore Access/Remove/Metadata events so our own read_dir() scans never self-trigger inotify.
     let tx_fs = tx.clone();
-    let mut watcher = notify::recommended_watcher(move |_res| {
-        let _ = tx_fs.send(WaitEvent::FsChange);
+    let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+        let should_wake = match res {
+            Ok(ev) => matches!(
+                ev.kind,
+                notify::EventKind::Create(_)
+                    | notify::EventKind::Modify(
+                        notify::event::ModifyKind::Name(_)
+                            | notify::event::ModifyKind::Data(_)
+                            | notify::event::ModifyKind::Any
+                    )
+                    | notify::EventKind::Any
+            ),
+            Err(_) => true,
+        };
+        if should_wake {
+            let _ = tx_fs.send(WaitEvent::FsChange);
+        }
     })
     .map_err(|e| format!("failed to initialize filesystem watcher: {e}"))?;
     watcher
