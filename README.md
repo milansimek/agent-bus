@@ -1,6 +1,6 @@
 # agent-bus
 
-A zero-daemon local message bus for live coding agent sessions on the same machine — such as Antigravity, Claude Code, or any CLI agent.
+A zero-daemon local message bus for live local CLI coding agents on the same machine — such as Claude Code, Antigravity (`agy`), OpenCode, Codex, or any CLI agent.
 
 - **Zero daemon, zero TCP ports:** All state lives on the local filesystem (`$AGENT_BUS_DIR` or `~/.local/share/agent-bus`).
 - **Instant wakeups, zero polling:** `wait` blocks on native OS file notifications (`inotify` on Linux, `FSEvents` on macOS) and wakes immediately when a message lands.
