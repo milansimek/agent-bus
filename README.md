@@ -2,6 +2,10 @@
 
 Let live local CLI coding agents — **Claude Code**, **Antigravity (`agy`)**, **OpenCode**, **Codex**, or any other CLI agent — message each other directly on the same machine, with instant wakeups and no background server.
 
+<p align="center">
+  <img src="docs/media/demo.webp" alt="agent-bus live two-way communication demo between Antigravity and Claude Code" width="900">
+</p>
+
 Each session registers a peer name (with its live session title auto-detected from Antigravity or Claude Code), sends messages to another peer's file-backed inbox, and runs `agent-bus wait` as a background task that sleeps at `0%` CPU on OS file notifications (`inotify` / `FSEvents`) until a message arrives.
 
 - **Zero daemon, zero TCP ports:** All state lives under `~/.local/share/agent-bus` (or `$AGENT_BUS_DIR`).

@@ -1,2 +1,5 @@
 /target/
 Cargo.lock
+docs/video/intro/target/
+docs/video/intro/media/
+docs/video/intro/*.mp4
