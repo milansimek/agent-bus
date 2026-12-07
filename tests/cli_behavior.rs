@@ -982,7 +982,7 @@ fn hook_session_start_only_if_unregistered_skips_already_registered_session() {
     ]);
     let out_first = run_with_stdin(
         &mut cmd_first,
-        br#"{"conversationId":"abcd1234-5678","workspacePaths":["/home/user/agent-bus"]}"#,
+        br#"{"conversationId":"abcd1234-5678","workspacePaths":["/home/user/agent-bus"],"lastUserInput":"hello"}"#,
     );
     assert!(
         out_first.status.success(),
@@ -1013,7 +1013,7 @@ fn hook_session_start_only_if_unregistered_skips_already_registered_session() {
     ]);
     let out_second = run_with_stdin(
         &mut cmd_second,
-        br#"{"conversationId":"abcd1234-5678","workspacePaths":["/home/user/agent-bus"]}"#,
+        br#"{"conversationId":"abcd1234-5678","workspacePaths":["/home/user/agent-bus"],"lastUserInput":"follow up"}"#,
     );
     assert!(out_second.status.success());
     assert_eq!(String::from_utf8_lossy(&out_second.stdout).trim(), "{}");
@@ -1043,7 +1043,7 @@ fn hook_session_start_only_if_unregistered_skips_already_registered_session() {
     ]);
     let out_manual = run_with_stdin(
         &mut cmd_manual,
-        br#"{"conversationId":"manual-9999-sess","workspacePaths":["/home/user/other-repo"]}"#,
+        br#"{"conversationId":"manual-9999-sess","workspacePaths":["/home/user/other-repo"],"lastUserInput":"hi"}"#,
     );
     assert!(out_manual.status.success());
     assert_eq!(String::from_utf8_lossy(&out_manual.stdout).trim(), "{}");
@@ -1123,4 +1123,99 @@ fn wait_does_not_busy_loop_while_idle() {
         delta_ticks <= 5,
         "wait busy-looped while idle: consumed {delta_ticks} CPU ticks over 500ms wall time"
     );
+}
+
+#[test]
+fn hook_skips_subagents_fail_closed_for_agy_and_claude() {
+    let bus = TempBusDir::new("hook-subagent-filter");
+
+    // 1) Agy without ANTIGRAVITY_LS_ADDRESS and missing/empty lastUserInput fails closed -> {}.
+    let mut cmd_no_input = bus.cmd();
+    cmd_no_input.args(["hook", "session-start", "--harness", "agy"]);
+    let out_no_input = run_with_stdin(
+        &mut cmd_no_input,
+        br#"{"conversationId":"sub1-0000","workspacePaths":["/home/user/repo"],"lastUserInput":""}"#,
+    );
+    assert!(out_no_input.status.success());
+    assert_eq!(String::from_utf8_lossy(&out_no_input.stdout).trim(), "{}");
+
+    // 2) Agy with SYSTEM_SDK transcript line 1 is skipped even if lastUserInput is present.
+    let sub_transcript = bus.path().join("sub-transcript.jsonl");
+    fs::write(
+        &sub_transcript,
+        "{\"step_index\":0,\"source\":\"SYSTEM_SDK\",\"type\":\"SYSTEM_MESSAGE\",\"content\":\"task\"}\n",
+    )
+    .expect("write subagent transcript");
+    let sub_payload = serde_json::json!({
+        "conversationId": "sub2-0000",
+        "workspacePaths": ["/home/user/repo"],
+        "lastUserInput": "some text",
+        "transcriptPath": sub_transcript.to_string_lossy(),
+    })
+    .to_string();
+    let mut cmd_sub_tr = bus.cmd();
+    cmd_sub_tr.args(["hook", "session-start", "--harness", "agy"]);
+    let out_sub_tr = run_with_stdin(&mut cmd_sub_tr, sub_payload.as_bytes());
+    assert!(out_sub_tr.status.success());
+    assert_eq!(String::from_utf8_lossy(&out_sub_tr.stdout).trim(), "{}");
+
+    // 3) Top-level Agy with non-empty lastUserInput + USER_INPUT transcript registers cleanly.
+    let user_transcript = bus.path().join("user-transcript.jsonl");
+    fs::write(
+        &user_transcript,
+        "{\"step_index\":0,\"source\":\"USER_EXPLICIT\",\"type\":\"USER_INPUT\",\"content\":\"hi\"}\n",
+    )
+    .expect("write user transcript");
+    let top_payload = serde_json::json!({
+        "conversationId": "top1-9999",
+        "workspacePaths": ["/home/user/my-app"],
+        "lastUserInput": "hi",
+        "transcriptPath": user_transcript.to_string_lossy(),
+    })
+    .to_string();
+    let mut cmd_top = bus.cmd();
+    cmd_top.args([
+        "hook",
+        "session-start",
+        "--harness",
+        "agy",
+        "--only-if-unregistered",
+    ]);
+    let out_top = run_with_stdin(&mut cmd_top, top_payload.as_bytes());
+    assert!(out_top.status.success());
+    let top_json: Value = serde_json::from_slice(&out_top.stdout).expect("parse top json");
+    assert!(!top_json["injectSteps"].as_array().unwrap().is_empty());
+
+    // 4) Claude Code subagent (agent_id / agent_type set) is skipped on both session-start and session-end.
+    let mut cmd_cc_parent = bus.cmd();
+    cmd_cc_parent.args(["hook", "session-start", "--harness", "claude"]);
+    let out_cc_parent = run_with_stdin(
+        &mut cmd_cc_parent,
+        br#"{"session_id":"ccparent-1111","cwd":"/home/user/my-app"}"#,
+    );
+    assert!(out_cc_parent.status.success());
+    assert!(!out_cc_parent.stdout.is_empty());
+
+    let mut cmd_cc_sub_start = bus.cmd();
+    cmd_cc_sub_start.args(["hook", "session-start", "--harness", "claude"]);
+    let out_cc_sub_start = run_with_stdin(
+        &mut cmd_cc_sub_start,
+        br#"{"session_id":"ccsub-2222","cwd":"/home/user/my-app","agent_id":"subagent-abc","agent_type":"Explore"}"#,
+    );
+    assert!(out_cc_sub_start.status.success());
+    assert!(out_cc_sub_start.stdout.is_empty());
+
+    // Subagent session-end sharing parent session_id must NOT deregister the parent peer.
+    let mut cmd_cc_sub_end = bus.cmd();
+    cmd_cc_sub_end.args(["hook", "session-end", "--harness", "claude"]);
+    let out_cc_sub_end = run_with_stdin(
+        &mut cmd_cc_sub_end,
+        br#"{"session_id":"ccparent-1111","cwd":"/home/user/my-app","agent_id":"subagent-abc"}"#,
+    );
+    assert!(out_cc_sub_end.status.success());
+
+    let (_, list_final) = bus.run_json(&["list", "--all", "--json"]);
+    let peers = list_final["peers"].as_array().unwrap();
+    let names: Vec<&str> = peers.iter().map(|p| p["name"].as_str().unwrap()).collect();
+    assert_eq!(names, vec!["agy-my-app-top1", "claude-my-app-ccpa"]);
 }

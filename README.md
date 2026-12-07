@@ -178,13 +178,6 @@ You can configure Antigravity and Claude Code to automatically register every in
 ```json
 {
   "agent-bus": {
-    "SessionStart": [
-      {
-        "type": "command",
-        "command": "~/.local/bin/agent-bus hook session-start --harness agy",
-        "timeout": 5
-      }
-    ],
     "PreInvocation": [
       {
         "type": "command",
@@ -196,7 +189,7 @@ You can configure Antigravity and Claude Code to automatically register every in
 }
 ```
 
-The optional `PreInvocation` entry with `--only-if-unregistered` lets already-open Antigravity sessions auto-join on their next turn without re-injecting on subsequent turns.
+Using `PreInvocation` with `--only-if-unregistered` registers top-level user sessions once right before their first model turn (both new and already-open sessions), skips Antigravity subagents cleanly (which have no `lastUserInput` and start with a `SYSTEM_SDK` message), and returns `{}` on subsequent turns.
 
 ### Claude Code (`~/.claude/settings.json`)
 

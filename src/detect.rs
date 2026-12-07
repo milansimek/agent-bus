@@ -23,6 +23,7 @@ pub struct DetectedSession {
     pub session_id: Option<String>,
     pub title: Option<String>,
     pub is_subagent: bool,
+    pub agy_verified_top_level: bool,
     pub is_interactive: Option<bool>,
 }
 
@@ -48,11 +49,13 @@ pub fn detect_session_with_agy_id(agy_conv_id: Option<&str>) -> DetectedSession 
             let csrf = non_empty_env("ANTIGRAVITY_CSRF_TOKEN");
             fetch_antigravity_info(&addr, &conv_id, csrf.as_deref())
         });
+        let agy_verified_top_level = info.as_ref().is_some_and(|i| !i.is_subagent);
         return DetectedSession {
             kind: Some(PeerKind::Agy),
             session_id: Some(conv_id),
             title: info.as_ref().and_then(|i| i.title.clone()),
             is_subagent: info.as_ref().is_some_and(|i| i.is_subagent),
+            agy_verified_top_level,
             is_interactive: None,
         };
     }
@@ -67,6 +70,7 @@ pub fn detect_session_with_agy_id(agy_conv_id: Option<&str>) -> DetectedSession 
             session_id: None,
             title: None,
             is_subagent: false,
+            agy_verified_top_level: false,
             is_interactive: None,
         };
     }
@@ -340,6 +344,7 @@ fn read_claude_session_file(sessions_dir: &Path, pid: u32) -> Option<DetectedSes
         session_id,
         title,
         is_subagent: false,
+        agy_verified_top_level: false,
         is_interactive,
     })
 }

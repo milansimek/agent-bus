@@ -14,7 +14,7 @@ use cli::{
 };
 use notify::{RecursiveMode, Watcher};
 use std::fs::OpenOptions;
-use std::io::{self, IsTerminal, Read, Write};
+use std::io::{self, BufRead, IsTerminal, Read, Write};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -470,6 +470,9 @@ fn cmd_leave(bus: &Bus, args: LeaveArgs) -> Result<ExitCode, String> {
 struct HookInput {
     session_id: Option<String>,
     cwd: Option<String>,
+    last_user_input: Option<String>,
+    transcript_path: Option<String>,
+    is_subagent_hint: bool,
 }
 
 fn read_hook_stdin() -> HookInput {
@@ -499,8 +502,44 @@ fn read_hook_stdin() -> HookInput {
             .and_then(serde_json::Value::as_array)
             .and_then(|arr| arr.iter().find_map(|v| non_empty_str(Some(v))))
     });
+    let last_user_input = non_empty_str(json.get("lastUserInput"));
+    let transcript_path = non_empty_str(json.get("transcriptPath"))
+        .or_else(|| non_empty_str(json.get("transcript_path")));
+    let is_subagent_hint = [
+        "parentConversationId",
+        "agent_id",
+        "agentId",
+        "agent_type",
+        "agentType",
+    ]
+    .iter()
+    .any(|key| non_empty_str(json.get(*key)).is_some());
 
-    HookInput { session_id, cwd }
+    HookInput {
+        session_id,
+        cwd,
+        last_user_input,
+        transcript_path,
+        is_subagent_hint,
+    }
+}
+
+fn transcript_starts_as_subagent(path: &str) -> bool {
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut reader = io::BufReader::new(file);
+    let mut first_line = String::new();
+    if reader.read_line(&mut first_line).is_err() || first_line.trim().is_empty() {
+        return false;
+    }
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(&first_line) else {
+        return false;
+    };
+    let source = json.get("source").and_then(serde_json::Value::as_str);
+    let step_type = json.get("type").and_then(serde_json::Value::as_str);
+    source == Some("SYSTEM_SDK")
+        || (step_type == Some("SYSTEM_MESSAGE") && source != Some("USER_EXPLICIT"))
 }
 
 fn is_bus_disabled() -> bool {
@@ -527,7 +566,7 @@ fn cmd_hook(args: HookArgs) -> Result<ExitCode, String> {
 fn cmd_hook_session_start(args: HookSessionStartArgs) -> Result<ExitCode, String> {
     let harness = args.harness;
     let input = read_hook_stdin();
-    if is_bus_disabled() {
+    if is_bus_disabled() || input.is_subagent_hint {
         return Ok(emit_hook_noop(harness));
     }
 
@@ -537,11 +576,30 @@ fn cmd_hook_session_start(args: HookSessionStartArgs) -> Result<ExitCode, String
     };
 
     match harness {
-        HookHarness::Agy if detected.is_subagent => return Ok(emit_hook_noop(harness)),
-        HookHarness::Claude if detected.is_interactive == Some(false) => {
-            return Ok(emit_hook_noop(harness));
+        HookHarness::Agy => {
+            if detected.is_subagent {
+                return Ok(emit_hook_noop(harness));
+            }
+            if input
+                .transcript_path
+                .as_deref()
+                .is_some_and(transcript_starts_as_subagent)
+            {
+                return Ok(emit_hook_noop(harness));
+            }
+            // When ANTIGRAVITY_LS_ADDRESS is absent (normal Antigravity hook env), fail closed:
+            // require a real user prompt (lastUserInput) so subagents never register.
+            if !detected.agy_verified_top_level && input.last_user_input.is_none() {
+                return Ok(emit_hook_noop(harness));
+            }
         }
-        _ => {}
+        HookHarness::Claude => {
+            if detected.is_interactive == Some(false)
+                || non_empty_env("CLAUDE_CODE_SUBAGENT").is_some()
+            {
+                return Ok(emit_hook_noop(harness));
+            }
+        }
     }
 
     let kind = harness.peer_kind();
@@ -597,7 +655,7 @@ fn cmd_hook_session_start(args: HookSessionStartArgs) -> Result<ExitCode, String
 
 fn cmd_hook_session_end(harness: HookHarness) -> Result<ExitCode, String> {
     let input = read_hook_stdin();
-    if is_bus_disabled() {
+    if is_bus_disabled() || input.is_subagent_hint {
         return Ok(emit_hook_noop(harness));
     }
 
