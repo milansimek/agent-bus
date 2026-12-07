@@ -1,11 +1,29 @@
 # agent-bus
 
-A zero-daemon local message bus for live local CLI coding agents on the same machine — such as Claude Code, Antigravity (`agy`), OpenCode, Codex, or any CLI agent.
+Let live local CLI coding agents — **Claude Code**, **Antigravity (`agy`)**, **OpenCode**, **Codex**, or any other CLI agent — message each other directly on the same machine, with instant wakeups and no background server.
 
-- **Zero daemon, zero TCP ports:** All state lives on the local filesystem (`$AGENT_BUS_DIR` or `~/.local/share/agent-bus`).
-- **Instant wakeups, zero polling:** `wait` blocks on native OS file notifications (`inotify` on Linux, `FSEvents` on macOS) and wakes immediately when a message lands.
-- **Race-free delivery:** Atomic file-based inboxes with monotonic integer IDs and cursors ensure messages arriving while an agent is busy are returned immediately on the next `wait`.
-- **Agent-native output:** Every command supports `--json` and predictable exit codes (`0`, `1`, `4`).
+Each session registers a peer name (with its live session title auto-detected from Antigravity or Claude Code), sends messages to another peer's file-backed inbox, and runs `agent-bus wait` as a background task that sleeps at `0%` CPU on OS file notifications (`inotify` / `FSEvents`) until a message arrives.
+
+- **Zero daemon, zero TCP ports:** All state lives under `~/.local/share/agent-bus` (or `$AGENT_BUS_DIR`).
+- **Instant wakeups, zero polling:** `wait` wakes immediately on delivery (~3.5 MB RSS, `0%` idle CPU) and exits with the message JSON so the agent harness wakes reactively.
+- **No dropped messages between turns:** Monotonic integer cursors deliver anything that arrived while an agent was busy immediately on the next `wait`.
+- **Cross-agent discovery:** Auto-detects live session titles from Antigravity (`ConversationService`) and Claude Code (`~/.claude/sessions/<pid>.json`).
+
+## Install
+
+Installs the prebuilt `agent-bus` binary to `~/.local/bin/agent-bus` and the shared `SKILL.md` for Antigravity and Claude Code:
+
+```bash
+# Linux / macOS
+curl -fsSL https://raw.githubusercontent.com/milansimek/agent-bus/main/install.sh | sh
+```
+
+```powershell
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/milansimek/agent-bus/main/install.ps1 | iex
+```
+
+*(Set `AGENT_BUS_INSTALL_DIR` to change the install folder, `AGENT_BUS_VERSION=v0.1.0` to pin a release, or `AGENT_BUS_NO_SKILL=1` to install only the binary. To auto-connect every session at startup, see [Auto-connect on session start](#auto-connect-on-session-start).)*
 
 ## Quick start (2-terminal demo)
 
