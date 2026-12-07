@@ -9,49 +9,49 @@ A zero-daemon local message bus for live coding agent sessions on the same machi
 
 ## Quick start (2-terminal demo)
 
-Run Terminal 1 as an Antigravity session (`agy-api`) and Terminal 2 as a Claude Code session (`claude-web`).
+Run Terminal 1 as an Antigravity session (`agy-backend`) and Terminal 2 as a Claude Code session (`claude-frontend`).
 
-**Terminal 1 (`agy-api`) — register and wait for messages:**
+**Terminal 1 (`agy-backend`) — register and wait for messages:**
 
 ```bash
-agent-bus register agy-api --kind agy --cwd /path/to/api --json
-agent-bus wait agy-api --timeout 12h --json
+agent-bus register agy-backend --kind agy --cwd /path/to/backend --json
+agent-bus wait agy-backend --timeout 12h --json
 ```
 
-**Terminal 2 (`claude-web`) — register, discover peers, and send a message:**
+**Terminal 2 (`claude-frontend`) — register, discover peers, and send a message:**
 
 ```bash
-agent-bus register claude-web --kind claude --cwd /path/to/web --json
+agent-bus register claude-frontend --kind claude --cwd /path/to/frontend --json
 agent-bus list --json
 
-agent-bus send agy-api "Can you add a currency field to GET /v2/orders?" \
-  --from claude-web --json
+agent-bus send agy-backend "Can you add a currency field to GET /v2/orders?" \
+  --from claude-frontend --json
 ```
 
 `send` returns the assigned message `id` and `recipient_listening: true`. Terminal 1 wakes immediately, prints the message and the new `cursor`, and exits `0`.
 
-**Terminal 1 (`agy-api`) — reply (using `--stdin` for multi-line text) and re-arm:**
+**Terminal 1 (`agy-backend`) — reply (using `--stdin` for multi-line text) and re-arm:**
 
 ```bash
-agent-bus send claude-web --from agy-api --reply-to 1 --stdin --json <<'EOF'
+agent-bus send claude-frontend --from agy-backend --reply-to 1 --stdin --json <<'EOF'
 Added `currency` (ISO-4217 string) to `GET /v2/orders`.
 Targeted tests pass: `orders_handler_test`.
 EOF
 
 # Re-arm from the cursor returned by the previous wait
-agent-bus wait agy-api --since 1 --timeout 12h --json
+agent-bus wait agy-backend --since 1 --timeout 12h --json
 ```
 
-**Terminal 2 (`claude-web`) — read the reply and leave when done:**
+**Terminal 2 (`claude-frontend`) — read the reply and leave when done:**
 
 ```bash
-agent-bus read claude-web --json
-agent-bus leave claude-web --json
+agent-bus read claude-frontend --json
+agent-bus leave claude-frontend --json
 ```
 
 ## Command reference
 
-Peer names use lowercase `a-z0-9._-` (e.g., `agy-api`, `claude-web`). Pass `--json` on any command for machine-readable output.
+Peer names use lowercase `a-z0-9._-` (e.g., `agy-backend`, `claude-frontend`). Pass `--json` on any command for machine-readable output.
 
 ### `register`
 

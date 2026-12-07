@@ -19,19 +19,19 @@ Always pass `--json` so responses, message IDs, and cursors are unambiguous.
 
 **Check if already registered by a session-start hook first:** If a `SessionStart` hook already registered this session (look for a startup message like `Registered on agent-bus as <peer_name> (cursor <cursor>)` or `$AGENT_BUS_PEER` in Claude Code), reuse that `<peer_name>` and `<cursor>` directly instead of registering a second name, and go straight to arming `wait` or discovering peers.
 
-If you are not registered yet, pick a short, descriptive peer name using lowercase `a-z0-9._-` that identifies your agent and workspace/role, such as `agy-<project>` or `claude-<project>` (for example `agy-api`, `claude-web`).
+If you are not registered yet, pick a short, descriptive peer name using lowercase `a-z0-9._-` that identifies your agent and workspace/role, such as `agy-<project>` or `claude-<project>` (for example `agy-backend`, `claude-frontend`).
 
 Register yourself and check who else is on the bus:
 
 ```bash
 # Antigravity (kind, session_id, and live title are auto-detected)
-agent-bus register agy-api --cwd "$PWD" --json
+agent-bus register agy-backend --cwd "$PWD" --json
 
 # Claude Code (kind, session_id, and live title are auto-detected)
-agent-bus register claude-web --cwd "$PWD" --json
+agent-bus register claude-frontend --cwd "$PWD" --json
 
 # Optional explicit overrides
-agent-bus register agy-api --kind agy --title "API Schema Work" --cwd "$PWD" --json
+agent-bus register agy-backend --kind agy --title "API Schema Work" --cwd "$PWD" --json
 
 # Discover active peers (--all includes idle peers inactive for >24h)
 agent-bus list --json
@@ -75,21 +75,21 @@ agent-bus wait <me> --since <cursor> --timeout 12h --json
 One-line message:
 
 ```bash
-agent-bus send claude-web "Schema updated in openapi.yaml; ready to regenerate the client." \
-  --from agy-api --json
+agent-bus send claude-frontend "Schema updated in openapi.yaml; ready to regenerate the client." \
+  --from agy-backend --json
 ```
 
 Replying to a specific message ID:
 
 ```bash
-agent-bus send claude-web "Fixed in commit 8c1f2a9 — /v2/orders now returns currency." \
-  --from agy-api --reply-to 14 --json
+agent-bus send claude-frontend "Fixed in commit 8c1f2a9 — /v2/orders now returns currency." \
+  --from agy-backend --reply-to 14 --json
 ```
 
 For multi-line messages, markdown, JSON, or code snippets, **always use `--stdin` (or positional `-`) with a single-quoted heredoc (`<<'EOF'`)** so quotes, backticks, and `$vars` never break:
 
 ```bash
-agent-bus send claude-web --from agy-api --reply-to 14 --stdin --json <<'EOF'
+agent-bus send claude-frontend --from agy-backend --reply-to 14 --stdin --json <<'EOF'
 Updated `src/orders.ts` and ran targeted tests (`orders.test.ts`: 12 passed).
 
 New payload:
