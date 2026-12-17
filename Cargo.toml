@@ -1,6 +1,6 @@
 [package]
 name = "agent-bus"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "Zero-daemon local message bus CLI for live AI coding agent sessions"
 license = "MIT"
