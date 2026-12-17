@@ -1,6 +1,7 @@
 use crate::bus::{Message, PeerKind};
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -9,6 +10,12 @@ use serde::Serialize;
     about = "Zero-daemon local message bus CLI for live AI coding agent sessions"
 )]
 pub struct Cli {
+    /// Remote server URL (overrides AGENT_BUS_SERVER and config; pass 'local' to force local mode)
+    #[arg(long, global = true)]
+    pub server: Option<String>,
+    /// Optional bearer token for remote server auth (overrides AGENT_BUS_TOKEN and config)
+    #[arg(long, global = true)]
+    pub token: Option<String>,
     #[command(subcommand)]
     pub command: Command,
 }
@@ -29,6 +36,60 @@ pub enum Command {
     Leave(LeaveArgs),
     /// Session lifecycle hooks for Antigravity and Claude Code
     Hook(HookArgs),
+    /// Configure optional remote server settings
+    Config(ConfigArgs),
+    /// Run optional HTTP server for multi-machine / tailnet mode
+    Serve(ServeArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct ConfigArgs {
+    #[command(subcommand)]
+    pub action: ConfigCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ConfigCommand {
+    /// Save remote server URL and/or bearer token to config
+    Set(ConfigSetArgs),
+    /// Show effective configuration (token is masked)
+    Show(ConfigShowArgs),
+    /// Remove saved config file and revert to local file mode
+    Clear(ConfigClearArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct ConfigSetArgs {
+    /// Remove saved bearer token from config
+    #[arg(long)]
+    pub clear_token: bool,
+    /// Output JSON
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ConfigShowArgs {
+    /// Output JSON
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ConfigClearArgs {
+    /// Output JSON
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ServeArgs {
+    /// Address to bind HTTP server (overrides AGENT_BUS_BIND; default 127.0.0.1:9800)
+    #[arg(long)]
+    pub bind: Option<String>,
+    /// Data directory for bus state (overrides AGENT_BUS_DIR)
+    #[arg(long)]
+    pub data_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
@@ -87,6 +148,9 @@ pub struct RegisterArgs {
     /// Human-readable session title (auto-detected from Antigravity/Claude Code if omitted)
     #[arg(long)]
     pub title: Option<String>,
+    /// Host name (defaults to local hostname)
+    #[arg(long)]
+    pub host: Option<String>,
     /// Working directory (defaults to current working directory)
     #[arg(long)]
     pub cwd: Option<String>,
@@ -144,6 +208,9 @@ pub struct WaitArgs {
     /// Human-readable session title (auto-detected from Antigravity/Claude Code if omitted)
     #[arg(long)]
     pub title: Option<String>,
+    /// Host name (defaults to local hostname)
+    #[arg(long)]
+    pub host: Option<String>,
     /// Output JSON
     #[arg(long)]
     pub json: bool,
@@ -179,11 +246,13 @@ pub struct LeaveArgs {
     pub json: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct RegisterOutput {
     pub name: String,
     pub kind: PeerKind,
     pub title: Option<String>,
+    #[serde(default)]
+    pub host: Option<String>,
     pub cwd: String,
     pub session_id: Option<String>,
     pub cursor: u64,
@@ -192,12 +261,14 @@ pub struct RegisterOutput {
     pub last_seen: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct PeerListEntry {
     pub name: String,
     pub kind: PeerKind,
     pub title: Option<String>,
-    pub status: &'static str,
+    #[serde(default)]
+    pub host: Option<String>,
+    pub status: String,
     pub wait_pid: Option<u32>,
     pub cwd: String,
     pub session_id: Option<String>,
@@ -206,12 +277,12 @@ pub struct PeerListEntry {
     pub last_seen: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct ListOutput {
     pub peers: Vec<PeerListEntry>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct SendOutput {
     pub id: u64,
     pub from: String,
@@ -222,14 +293,14 @@ pub struct SendOutput {
     pub recipient_listening: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct MessagesOutput {
     pub peer: String,
     pub cursor: u64,
     pub messages: Vec<Message>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct WaitTimeoutOutput {
     pub peer: String,
     pub cursor: u64,
@@ -237,11 +308,63 @@ pub struct WaitTimeoutOutput {
     pub timed_out: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct LeaveOutput {
     pub name: String,
     pub removed: bool,
     pub purged: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ConfigSetOutput {
+    pub server: Option<String>,
+    pub token_set: bool,
+    pub config_path: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ConfigShowOutput {
+    pub mode: &'static str,
+    pub server: Option<String>,
+    pub token_set: bool,
+    pub config_path: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ConfigClearOutput {
+    pub removed: bool,
+    pub config_path: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RegisterRequest {
+    pub name: String,
+    pub kind: PeerKind,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub host: Option<String>,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SendRequest {
+    pub from: String,
+    pub to: String,
+    pub body: String,
+    #[serde(default)]
+    pub reply_to: Option<u64>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct WaitResponse {
+    pub peer: String,
+    pub cursor: u64,
+    pub messages: Vec<Message>,
+    pub timed_out: bool,
 }
 
 pub fn print_json<T: Serialize>(value: &T) -> Result<(), String> {

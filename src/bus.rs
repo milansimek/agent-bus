@@ -43,6 +43,8 @@ pub struct PeerRecord {
     pub kind: PeerKind,
     #[serde(default)]
     pub title: Option<String>,
+    #[serde(default)]
+    pub host: Option<String>,
     pub cwd: String,
     pub session_id: Option<String>,
     pub wait_pid: Option<u32>,
@@ -67,11 +69,18 @@ pub struct Bus {
 }
 
 impl Bus {
-    pub fn open_default() -> Result<Self, String> {
-        let root = resolve_data_dir()?;
+    pub fn open_at(root: PathBuf) -> Result<Self, String> {
         let bus = Self { root };
         bus.ensure_base_dirs()?;
         Ok(bus)
+    }
+
+    pub fn open_default() -> Result<Self, String> {
+        Self::open_at(resolve_data_dir()?)
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
     }
 
     pub fn peers_dir(&self) -> PathBuf {
@@ -144,6 +153,7 @@ impl Bus {
         name: &str,
         kind: PeerKind,
         cwd: Option<String>,
+        host: Option<String>,
         session_id: Option<String>,
         title: Option<String>,
     ) -> Result<(PeerRecord, u64), String> {
@@ -161,6 +171,9 @@ impl Bus {
                 Some(mut prev) => {
                     prev.kind = kind;
                     prev.cwd = resolved_cwd;
+                    if let Some(h) = host {
+                        prev.host = Some(h);
+                    }
                     if let Some(s) = session_id {
                         prev.session_id = Some(s);
                     }
@@ -179,6 +192,7 @@ impl Bus {
                     name: name.to_string(),
                     kind,
                     title,
+                    host,
                     cwd: resolved_cwd,
                     session_id,
                     wait_pid: None,
@@ -194,13 +208,16 @@ impl Bus {
         Ok((record, latest_id))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn enter_wait(
         &self,
         name: &str,
         kind: Option<PeerKind>,
+        cwd: Option<String>,
+        host: Option<String>,
         session_id: Option<String>,
         title: Option<String>,
-        my_pid: u32,
+        my_pid: Option<u32>,
     ) -> Result<PeerRecord, String> {
         validate_peer_name(name)?;
         self.ensure_inbox(name)?;
@@ -212,13 +229,21 @@ impl Bus {
                     if let Some(k) = kind {
                         prev.kind = k;
                     }
+                    if let Some(c) = cwd {
+                        prev.cwd = c;
+                    }
+                    if let Some(h) = host {
+                        prev.host = Some(h);
+                    }
                     if let Some(s) = session_id {
                         prev.session_id = Some(s);
                     }
                     if let Some(t) = title {
                         prev.title = Some(t);
                     }
-                    prev.wait_pid = Some(my_pid);
+                    if let Some(pid) = my_pid {
+                        prev.wait_pid = Some(pid);
+                    }
                     prev.last_seen = now.clone();
                     prev
                 }
@@ -226,9 +251,10 @@ impl Bus {
                     name: name.to_string(),
                     kind: kind.unwrap_or(PeerKind::Other),
                     title,
-                    cwd: default_cwd(),
+                    host,
+                    cwd: cwd.unwrap_or_else(default_cwd),
                     session_id,
-                    wait_pid: Some(my_pid),
+                    wait_pid: my_pid,
                     cursor: 0,
                     registered_at: now.clone(),
                     last_seen: now.clone(),
@@ -286,6 +312,7 @@ impl Bus {
                         name: name.to_string(),
                         kind: detected.kind.unwrap_or(PeerKind::Other),
                         title: detected.title,
+                        host: crate::detect::local_hostname(),
                         cwd: default_cwd(),
                         session_id: detected.session_id,
                         wait_pid: None,
@@ -294,6 +321,32 @@ impl Bus {
                         last_seen: now.clone(),
                     }
                 }
+            };
+            Ok((Some(record), ()))
+        })
+    }
+
+    pub fn advance_cursor_remote(&self, name: &str, new_cursor: u64) -> Result<(), String> {
+        let now = now_iso8601();
+        self.update_peer(name, |existing| {
+            let record = match existing {
+                Some(mut prev) => {
+                    prev.cursor = new_cursor;
+                    prev.last_seen = now.clone();
+                    prev
+                }
+                None => PeerRecord {
+                    name: name.to_string(),
+                    kind: PeerKind::Other,
+                    title: None,
+                    host: None,
+                    cwd: String::new(),
+                    session_id: None,
+                    wait_pid: None,
+                    cursor: new_cursor,
+                    registered_at: now.clone(),
+                    last_seen: now.clone(),
+                },
             };
             Ok((Some(record), ()))
         })
@@ -495,7 +548,7 @@ pub(crate) fn non_empty_env(key: &str) -> Option<String> {
     env::var(key).ok().filter(|v| !v.is_empty())
 }
 
-fn create_dir_secure(path: &Path) -> Result<(), String> {
+pub(crate) fn create_dir_secure(path: &Path) -> Result<(), String> {
     if path.exists() {
         return Ok(());
     }
@@ -526,7 +579,7 @@ fn lock_exclusive(lock_path: &Path) -> Result<File, String> {
     Ok(file)
 }
 
-fn write_json_atomic<T: Serialize>(dest: &Path, value: &T) -> Result<(), String> {
+pub(crate) fn write_json_atomic<T: Serialize>(dest: &Path, value: &T) -> Result<(), String> {
     let parent = dest
         .parent()
         .ok_or_else(|| format!("destination has no parent dir: {}", dest.display()))?;

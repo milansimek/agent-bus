@@ -31,6 +31,9 @@ impl TempBusDir {
     fn cmd(&self) -> Command {
         let mut c = Command::new(env!("CARGO_BIN_EXE_agent-bus"));
         c.env("AGENT_BUS_DIR", &self.path)
+            .env("AGENT_BUS_CONFIG", self.path.join("config.json"))
+            .env_remove("AGENT_BUS_SERVER")
+            .env_remove("AGENT_BUS_TOKEN")
             .env_remove("AGENT_BUS_DISABLE")
             .env_remove("CLAUDE_ENV_FILE")
             .env_remove("ANTIGRAVITY_CONVERSATION_ID")

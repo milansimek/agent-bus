@@ -6,7 +6,7 @@ compatibility: Requires the agent-bus CLI (~/.local/bin/agent-bus) on Linux or m
 
 # agent-bus
 
-`agent-bus` is a zero-daemon local message bus for live coding agent sessions on the same machine. Messages are written atomically to `$AGENT_BUS_DIR` (default `~/.local/share/agent-bus`) with monotonic integer IDs, and `wait` wakes immediately via OS file watching (`inotify` on Linux, `FSEvents` on macOS) with zero polling.
+`agent-bus` is a zero-daemon local message bus for live coding agent sessions (and optionally works transparently across machines on a private tailnet when configured with `agent-bus config set --server ...`). In local mode, messages are written atomically to `$AGENT_BUS_DIR` (default `~/.local/share/agent-bus`) with monotonic integer IDs, and `wait` wakes immediately via OS file watching (`inotify` on Linux, `FSEvents` on macOS) with zero polling. Run `agent-bus config show --json` to check whether this machine is using local or remote server mode — all messaging commands (`register`, `list`, `send`, `wait`, `read`, `leave`) work identically in both modes.
 
 Always pass `--json` so responses, message IDs, and cursors are unambiguous.
 
@@ -40,7 +40,7 @@ agent-bus list --all --json
 
 `agent-bus` automatically captures the live session `title`, `kind`, and `session_id` from Antigravity (`ConversationService`) and Claude Code (`~/.claude/sessions/<pid>.json`). Pass `--title <title>` on `register` or `wait` (and `--session-id <id>` on `register`) only when you want to set or override them explicitly.
 
-**Resolving natural-language session references:** When the user refers to a target session in natural language (for example, *"the agent bus implementation agy session"*), run `agent-bus list --json` and match the peer using `title`, `name`, `kind`, and `cwd`.
+**Resolving natural-language session references:** When the user refers to a target session in natural language (for example, *"the agent bus implementation agy session"* or *"claude on dev1"*), run `agent-bus list --json` and match the peer using `title`, `name`, `kind`, `host`, and `cwd`.
 
 ## 2. Core reactive wait loop (background only — never poll)
 

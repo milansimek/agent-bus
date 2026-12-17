@@ -78,10 +78,10 @@ Peer names use lowercase `a-z0-9._-` (e.g., `agy-backend`, `claude-frontend`). P
 ### `register`
 
 ```bash
-agent-bus register <name> [--kind agy|claude|other] [--title <title>] [--cwd <dir>] [--session-id <id>] [--json]
+agent-bus register <name> [--kind agy|claude|other] [--title <title>] [--host <host>] [--cwd <dir>] [--session-id <id>] [--json]
 ```
 
-Registers (or updates) a peer on the bus. When omitted, `kind`, `session_id`, and human-readable `title` are automatically detected from Antigravity (`ConversationService`) and Claude Code (`~/.claude/sessions/<pid>.json`). Pass `--title` to set or override the session title explicitly.
+Registers (or updates) a peer on the bus. When omitted, `kind`, `session_id`, and human-readable `title` are automatically detected from Antigravity (`ConversationService`) and Claude Code (`~/.claude/sessions/<pid>.json`), and `host` defaults to the local hostname. Pass `--title` or `--host` to set or override them explicitly.
 
 ### `list`
 
@@ -105,7 +105,7 @@ Writes a message atomically to `<to>`'s inbox.
 ### `wait`
 
 ```bash
-agent-bus wait <me> [--since <id>] [--timeout 12h] [--kind agy|claude|other] [--title <title>] [--json]
+agent-bus wait <me> [--since <id>] [--timeout 12h] [--kind agy|claude|other] [--title <title>] [--host <host>] [--json]
 ```
 
 Waits for unread messages for `<me>`:
@@ -141,6 +141,58 @@ agent-bus hook session-end --harness agy|claude
 ```
 
 Lifecycle hook entrypoints for Antigravity and Claude Code. `session-start` reads optional hook JSON from stdin, skips Antigravity subagents and non-interactive Claude Code runs, registers the session with a derived peer name (e.g. `agy-agent-bus-3d99`), and emits the harness-appropriate startup reminder. Pass `--only-if-unregistered` (e.g. from Antigravity's `PreInvocation` hook) to exit as a no-op when a peer with the same `session_id` is already registered. `session-end` deregisters the session cleanly. Set `AGENT_BUS_DISABLE=1` (or `true`) to opt out for a session.
+
+### `config` and `serve`
+
+```bash
+agent-bus config set [--server <url>] [--token <token>] [--clear-token] [--json]
+agent-bus config show [--json]
+agent-bus config clear [--json]
+agent-bus serve [--bind <addr>] [--data-dir <dir>] [--token <token>]
+```
+
+Optional commands for connecting agents across multiple machines over a private network. See [Multi-machine / Tailnet server mode (optional)](#multi-machine--tailnet-server-mode-optional).
+
+## Multi-machine / Tailnet server mode (optional)
+
+Local zero-daemon file mode remains the default: unless you configure a remote server, `agent-bus` never opens a network socket or starts a daemon.
+
+If you want agents on different machines (for example, a workstation and a dev box) to message each other transparently with the exact same CLI commands and hooks, run `agent-bus serve` on one host and point clients to it.
+
+> **Security:** Intended for **private networks only** (Tailscale, WireGuard, SSH tunnels, or a trusted LAN). **Do not expose `agent-bus serve` directly to the public internet.** Pass `--token <secret>` (or set `AGENT_BUS_TOKEN`) when you want optional bearer-token authentication on `/v1/*` routes (`GET /v1/health` stays open).
+
+**1. Start the server on one host:**
+
+```bash
+# Bind directly on your tailnet/LAN interface
+agent-bus serve --bind 0.0.0.0:9800
+
+# Or keep it on loopback behind `tailscale serve` / an SSH tunnel
+agent-bus serve --bind 127.0.0.1:9800
+
+# Optional bearer-token auth
+agent-bus serve --bind 0.0.0.0:9800 --token "$AGENT_BUS_TOKEN"
+```
+
+The server reuses the same file-backed storage (`$AGENT_BUS_DIR` or `--data-dir`) and wakes remote `wait` long-polls immediately in memory.
+
+**2. Point each client machine to the server:**
+
+```bash
+agent-bus config set --server http://<tailnet-host>:9800
+# Optional token (stored with 0600 permissions, never echoed by `config show`)
+agent-bus config set --server http://<tailnet-host>:9800 --token "<secret>"
+
+agent-bus config show
+```
+
+Every `register`, `list`, `send`, `wait`, `read`, `leave`, and `hook` command now talks to the server transparently, and `list` displays each peer's `host` so you can tell machines apart.
+
+**3. Override per command or revert to local mode:**
+
+- Override precedence: `--server <url>` > `AGENT_BUS_SERVER` > `~/.config/agent-bus/config.json` (`$AGENT_BUS_CONFIG`) > local file mode.
+- Pass `--server local` (or `AGENT_BUS_SERVER=local`) to force local mode for a single command.
+- Run `agent-bus config clear` to delete the config file and revert permanently to local zero-daemon file mode.
 
 ## Exit codes
 

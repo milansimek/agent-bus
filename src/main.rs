@@ -1,6 +1,9 @@
 mod bus;
 mod cli;
+mod config;
 mod detect;
+mod remote;
+mod server;
 
 use bus::{
     Bus, Message, PeerKind, default_cwd, non_empty_env, now_unix_secs, parse_duration,
@@ -8,11 +11,14 @@ use bus::{
 };
 use clap::Parser;
 use cli::{
-    Cli, Command, HookArgs, HookCommand, HookHarness, HookSessionStartArgs, LeaveArgs, LeaveOutput,
-    ListArgs, ListOutput, MessagesOutput, PeerListEntry, ReadArgs, RegisterArgs, RegisterOutput,
-    SendArgs, SendOutput, WaitArgs, WaitTimeoutOutput, print_json, print_messages_human,
+    Cli, Command, ConfigClearArgs, ConfigClearOutput, ConfigCommand, ConfigSetArgs,
+    ConfigSetOutput, ConfigShowArgs, ConfigShowOutput, HookArgs, HookCommand, HookHarness,
+    HookSessionStartArgs, LeaveArgs, LeaveOutput, ListArgs, ListOutput, MessagesOutput,
+    PeerListEntry, ReadArgs, RegisterArgs, RegisterOutput, RegisterRequest, SendArgs, SendOutput,
+    SendRequest, WaitArgs, WaitTimeoutOutput, print_json, print_messages_human,
 };
 use notify::{RecursiveMode, Watcher};
+use remote::{RemoteClient, RemoteWaitOutcome, RemoteWaitParams};
 use std::fs::OpenOptions;
 use std::io::{self, BufRead, IsTerminal, Read, Write};
 use std::process::ExitCode;
@@ -23,6 +29,20 @@ use std::time::{Duration, Instant};
 
 const COALESCE_WINDOW: Duration = Duration::from_millis(15);
 const ACTIVE_WINDOW_SECS: u64 = 86_400;
+
+enum Transport {
+    Local(Bus),
+    Remote(RemoteClient),
+}
+
+impl Transport {
+    fn open(cli_server: Option<&str>, cli_token: Option<&str>) -> Result<Self, String> {
+        match config::resolve_endpoint(cli_server, cli_token)? {
+            Some(endpoint) => Ok(Transport::Remote(RemoteClient::new(endpoint)?)),
+            None => Ok(Transport::Local(Bus::open_default()?)),
+        }
+    }
+}
 
 enum WaitEvent {
     FsChange,
@@ -79,18 +99,40 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> Result<ExitCode, String> {
-    if let Command::Hook(args) = cli.command {
-        return cmd_hook(args);
-    }
-    let bus = Bus::open_default()?;
+    let cli_server = cli.server;
+    let cli_token = cli.token;
+
     match cli.command {
-        Command::Register(args) => cmd_register(&bus, args),
-        Command::List(args) => cmd_list(&bus, args),
-        Command::Send(args) => cmd_send(&bus, args),
-        Command::Wait(args) => cmd_wait(&bus, args),
-        Command::Read(args) => cmd_read(&bus, args),
-        Command::Leave(args) => cmd_leave(&bus, args),
-        Command::Hook(_) => unreachable!(),
+        Command::Config(args) => cmd_config(args.action, cli_server, cli_token),
+        Command::Serve(args) => {
+            server::run_server(args.bind, args.data_dir, cli_token)?;
+            Ok(ExitCode::from(0))
+        }
+        Command::Hook(args) => cmd_hook(args, cli_server.as_deref(), cli_token.as_deref()),
+        Command::Register(args) => {
+            let transport = Transport::open(cli_server.as_deref(), cli_token.as_deref())?;
+            cmd_register(&transport, args)
+        }
+        Command::List(args) => {
+            let transport = Transport::open(cli_server.as_deref(), cli_token.as_deref())?;
+            cmd_list(&transport, args)
+        }
+        Command::Send(args) => {
+            let transport = Transport::open(cli_server.as_deref(), cli_token.as_deref())?;
+            cmd_send(&transport, args)
+        }
+        Command::Wait(args) => {
+            let transport = Transport::open(cli_server.as_deref(), cli_token.as_deref())?;
+            cmd_wait(&transport, args)
+        }
+        Command::Read(args) => {
+            let transport = Transport::open(cli_server.as_deref(), cli_token.as_deref())?;
+            cmd_read(&transport, args)
+        }
+        Command::Leave(args) => {
+            let transport = Transport::open(cli_server.as_deref(), cli_token.as_deref())?;
+            cmd_leave(&transport, args)
+        }
     }
 }
 
@@ -105,68 +147,212 @@ fn normalize_non_empty(raw: Option<String>) -> Option<String> {
     })
 }
 
-fn cmd_register(bus: &Bus, args: RegisterArgs) -> Result<ExitCode, String> {
+fn cmd_config(
+    action: ConfigCommand,
+    cli_server: Option<String>,
+    cli_token: Option<String>,
+) -> Result<ExitCode, String> {
+    match action {
+        ConfigCommand::Set(args) => cmd_config_set(args, cli_server, cli_token),
+        ConfigCommand::Show(args) => cmd_config_show(args, cli_server, cli_token),
+        ConfigCommand::Clear(args) => cmd_config_clear(args),
+    }
+}
+
+fn cmd_config_set(
+    args: ConfigSetArgs,
+    cli_server: Option<String>,
+    cli_token: Option<String>,
+) -> Result<ExitCode, String> {
+    if cli_token.is_some() && args.clear_token {
+        return Err("cannot specify both --token and --clear-token".to_string());
+    }
+    if cli_server.is_none() && cli_token.is_none() && !args.clear_token {
+        return Err("specify at least one of --server, --token, or --clear-token".to_string());
+    }
+
+    let (_, mut cfg) = config::load_config()?;
+
+    if let Some(raw_server) = cli_server {
+        if raw_server.trim().eq_ignore_ascii_case("local") {
+            return Err(
+                "cannot save 'local' as server URL; run `agent-bus config clear` to revert to local mode"
+                    .to_string(),
+            );
+        }
+        cfg.server = Some(config::normalize_server_url(&raw_server)?);
+    }
+
+    if args.clear_token {
+        cfg.token = None;
+    } else if let Some(raw_token) = cli_token {
+        let trimmed = raw_token.trim();
+        if trimmed.is_empty() {
+            return Err("token cannot be empty (use --clear-token to remove)".to_string());
+        }
+        cfg.token = Some(trimmed.to_string());
+    }
+
+    let path = config::save_config(&cfg)?;
+    let token_set = cfg.token.is_some();
+
+    if args.json {
+        print_json(&ConfigSetOutput {
+            server: cfg.server,
+            token_set,
+            config_path: path.display().to_string(),
+        })?;
+    } else {
+        println!(
+            "saved config at {} (server={}, token={})",
+            path.display(),
+            cfg.server.as_deref().unwrap_or("(none)"),
+            if token_set { "set (masked)" } else { "not set" }
+        );
+    }
+    Ok(ExitCode::from(0))
+}
+
+fn cmd_config_show(
+    args: ConfigShowArgs,
+    cli_server: Option<String>,
+    cli_token: Option<String>,
+) -> Result<ExitCode, String> {
+    let config_path = config::resolve_config_path()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| "(unset)".to_string());
+    let endpoint = config::resolve_endpoint(cli_server.as_deref(), cli_token.as_deref())?;
+
+    let (mode, server, token_set) = match endpoint {
+        Some(ep) => ("remote", Some(ep.server), ep.token.is_some()),
+        None => ("local", None, false),
+    };
+
+    if args.json {
+        print_json(&ConfigShowOutput {
+            mode,
+            server,
+            token_set,
+            config_path,
+        })?;
+    } else {
+        println!("mode: {mode}");
+        println!("server: {}", server.as_deref().unwrap_or("(none)"));
+        println!(
+            "token: {}",
+            if token_set { "set (masked)" } else { "not set" }
+        );
+        println!("config_path: {config_path}");
+    }
+    Ok(ExitCode::from(0))
+}
+
+fn cmd_config_clear(args: ConfigClearArgs) -> Result<ExitCode, String> {
+    let (path, removed) = config::clear_config()?;
+    if args.json {
+        print_json(&ConfigClearOutput {
+            removed,
+            config_path: path.display().to_string(),
+        })?;
+    } else if removed {
+        println!("cleared config {} (reverted to local mode)", path.display());
+    } else {
+        println!(
+            "no config file at {} (already in local mode)",
+            path.display()
+        );
+    }
+    Ok(ExitCode::from(0))
+}
+
+fn cmd_register(transport: &Transport, args: RegisterArgs) -> Result<ExitCode, String> {
+    validate_peer_name(&args.name)?;
     let detected = detect::detect_session();
     let kind = args.kind.or(detected.kind).unwrap_or(PeerKind::Other);
     let session_id = normalize_non_empty(args.session_id).or(detected.session_id);
     let title = normalize_non_empty(args.title).or(detected.title);
+    let host = normalize_non_empty(args.host).or_else(detect::local_hostname);
 
-    let (record, latest_id) = bus.register_peer(&args.name, kind, args.cwd, session_id, title)?;
+    let out = match transport {
+        Transport::Local(bus) => {
+            let (record, latest_id) =
+                bus.register_peer(&args.name, kind, args.cwd, host, session_id, title)?;
+            RegisterOutput {
+                name: record.name,
+                kind: record.kind,
+                title: record.title,
+                host: record.host,
+                cwd: record.cwd,
+                session_id: record.session_id,
+                cursor: record.cursor,
+                latest_id,
+                registered_at: record.registered_at,
+                last_seen: record.last_seen,
+            }
+        }
+        Transport::Remote(client) => {
+            let cwd = Some(args.cwd.unwrap_or_else(default_cwd));
+            client.register(&RegisterRequest {
+                name: args.name,
+                kind,
+                cwd,
+                host,
+                session_id,
+                title,
+            })?
+        }
+    };
 
     if args.json {
-        let out = RegisterOutput {
-            name: record.name,
-            kind: record.kind,
-            title: record.title,
-            cwd: record.cwd,
-            session_id: record.session_id,
-            cursor: record.cursor,
-            latest_id,
-            registered_at: record.registered_at,
-            last_seen: record.last_seen,
-        };
         print_json(&out)?;
     } else {
-        match &record.title {
+        match &out.title {
             Some(t) => println!(
                 "registered {} {:?} (kind={}, cursor={}, latest_id={})",
-                record.name, t, record.kind, record.cursor, latest_id
+                out.name, t, out.kind, out.cursor, out.latest_id
             ),
             None => println!(
                 "registered {} (kind={}, cursor={}, latest_id={})",
-                record.name, record.kind, record.cursor, latest_id
+                out.name, out.kind, out.cursor, out.latest_id
             ),
         }
     }
     Ok(ExitCode::from(0))
 }
 
-fn cmd_list(bus: &Bus, args: ListArgs) -> Result<ExitCode, String> {
-    let peers = bus.list_peers()?;
-    let cutoff = now_unix_secs().saturating_sub(ACTIVE_WINDOW_SECS);
-    let mut entries = Vec::new();
+fn cmd_list(transport: &Transport, args: ListArgs) -> Result<ExitCode, String> {
+    let entries = match transport {
+        Transport::Local(bus) => {
+            let peers = bus.list_peers()?;
+            let cutoff = now_unix_secs().saturating_sub(ACTIVE_WINDOW_SECS);
+            let mut entries = Vec::new();
 
-    for peer in peers {
-        let (status, wait_pid) = peer_status(&peer);
-        let recently_seen =
-            parse_iso8601_unix_secs(&peer.last_seen).is_some_and(|ts| ts >= cutoff);
-        if !args.all && status != "listening" && !recently_seen {
-            continue;
+            for peer in peers {
+                let (status, wait_pid) = peer_status(&peer);
+                let recently_seen =
+                    parse_iso8601_unix_secs(&peer.last_seen).is_some_and(|ts| ts >= cutoff);
+                if !args.all && status != "listening" && !recently_seen {
+                    continue;
+                }
+                let unread = bus.count_unread(&peer.name, peer.cursor)?;
+                entries.push(PeerListEntry {
+                    name: peer.name,
+                    kind: peer.kind,
+                    title: peer.title,
+                    host: peer.host,
+                    status: status.to_string(),
+                    wait_pid,
+                    cwd: peer.cwd,
+                    session_id: peer.session_id,
+                    cursor: peer.cursor,
+                    unread,
+                    last_seen: peer.last_seen,
+                });
+            }
+            entries
         }
-        let unread = bus.count_unread(&peer.name, peer.cursor)?;
-        entries.push(PeerListEntry {
-            name: peer.name,
-            kind: peer.kind,
-            title: peer.title,
-            status,
-            wait_pid,
-            cwd: peer.cwd,
-            session_id: peer.session_id,
-            cursor: peer.cursor,
-            unread,
-            last_seen: peer.last_seen,
-        });
-    }
+        Transport::Remote(client) => client.list(args.all)?.peers,
+    };
 
     if args.json {
         print_json(&ListOutput { peers: entries })?;
@@ -182,40 +368,64 @@ fn cmd_list(bus: &Bus, args: ListArgs) -> Result<ExitCode, String> {
                 Some(t) => format!("\t{t:?}"),
                 None => String::new(),
             };
+            let host_col = match &p.host {
+                Some(h) => format!("\thost={h}"),
+                None => String::new(),
+            };
             println!(
-                "{}\t{}\t{}{}{}\tunread={}\tcursor={}\tlast_seen={}\tcwd={}",
-                p.name, p.status, p.kind, pid_info, title_col, p.unread, p.cursor, p.last_seen, p.cwd
+                "{}\t{}\t{}{}{}\tunread={}\tcursor={}\tlast_seen={}{}\tcwd={}",
+                p.name,
+                p.status,
+                p.kind,
+                pid_info,
+                title_col,
+                p.unread,
+                p.cursor,
+                p.last_seen,
+                host_col,
+                p.cwd
             );
         }
     }
     Ok(ExitCode::from(0))
 }
 
-fn cmd_send(bus: &Bus, args: SendArgs) -> Result<ExitCode, String> {
+fn cmd_send(transport: &Transport, args: SendArgs) -> Result<ExitCode, String> {
     validate_peer_name(&args.to)?;
     validate_peer_name(&args.from)?;
     let body = resolve_send_body(&args)?;
 
-    let (msg, recipient_listening) = bus.send_message(&args.from, &args.to, body, args.reply_to)?;
+    let out = match transport {
+        Transport::Local(bus) => {
+            let (msg, recipient_listening) =
+                bus.send_message(&args.from, &args.to, body, args.reply_to)?;
+            SendOutput {
+                id: msg.id,
+                from: msg.from,
+                to: msg.to,
+                body: msg.body,
+                reply_to: msg.reply_to,
+                ts: msg.ts,
+                recipient_listening,
+            }
+        }
+        Transport::Remote(client) => client.send(&SendRequest {
+            from: args.from,
+            to: args.to,
+            body,
+            reply_to: args.reply_to,
+        })?,
+    };
 
     if args.json {
-        let out = SendOutput {
-            id: msg.id,
-            from: msg.from,
-            to: msg.to,
-            body: msg.body,
-            reply_to: msg.reply_to,
-            ts: msg.ts,
-            recipient_listening,
-        };
         print_json(&out)?;
     } else {
-        let status = if recipient_listening {
+        let status = if out.recipient_listening {
             "listening"
         } else {
             "idle"
         };
-        println!("sent #{} to {} (recipient: {})", msg.id, msg.to, status);
+        println!("sent #{} to {} (recipient: {})", out.id, out.to, status);
     }
     Ok(ExitCode::from(0))
 }
@@ -242,9 +452,74 @@ fn resolve_send_body(args: &SendArgs) -> Result<String, String> {
     Ok(body)
 }
 
-fn cmd_wait(bus: &Bus, args: WaitArgs) -> Result<ExitCode, String> {
+fn cmd_wait(transport: &Transport, args: WaitArgs) -> Result<ExitCode, String> {
     validate_peer_name(&args.name)?;
     let timeout = parse_duration(&args.timeout)?;
+
+    match transport {
+        Transport::Local(bus) => cmd_wait_local(bus, args, timeout),
+        Transport::Remote(client) => cmd_wait_remote(client, args, timeout),
+    }
+}
+
+fn cmd_wait_remote(
+    client: &RemoteClient,
+    args: WaitArgs,
+    timeout: Duration,
+) -> Result<ExitCode, String> {
+    let detected = detect::detect_session();
+    let kind = args.kind.or(detected.kind);
+    let title = normalize_non_empty(args.title).or(detected.title);
+    let host = normalize_non_empty(args.host).or_else(detect::local_hostname);
+
+    let outcome = client.wait(RemoteWaitParams {
+        name: args.name.clone(),
+        since: args.since,
+        timeout,
+        kind,
+        title,
+        host,
+        cwd: Some(default_cwd()),
+        session_id: detected.session_id,
+    })?;
+
+    match outcome {
+        RemoteWaitOutcome::Messages(resp) => {
+            if args.json {
+                print_json(&MessagesOutput {
+                    peer: resp.peer,
+                    cursor: resp.cursor,
+                    messages: resp.messages,
+                })?;
+            } else {
+                print_messages_human(&resp.messages, resp.cursor);
+            }
+            Ok(ExitCode::from(0))
+        }
+        RemoteWaitOutcome::TimedOut { cursor } => {
+            if args.json {
+                print_json(&WaitTimeoutOutput {
+                    peer: args.name,
+                    cursor,
+                    messages: Vec::new(),
+                    timed_out: true,
+                })?;
+            } else {
+                eprintln!(
+                    "timed out waiting for messages for {} (cursor: {})",
+                    args.name, cursor
+                );
+            }
+            Ok(ExitCode::from(4))
+        }
+        RemoteWaitOutcome::Interrupted => {
+            eprintln!("interrupted while waiting for {}", args.name);
+            Ok(ExitCode::from(1))
+        }
+    }
+}
+
+fn cmd_wait_local(bus: &Bus, args: WaitArgs, timeout: Duration) -> Result<ExitCode, String> {
     let my_pid = std::process::id();
 
     let inbox_dir = bus.ensure_inbox(&args.name)?;
@@ -290,7 +565,16 @@ fn cmd_wait(bus: &Bus, args: WaitArgs) -> Result<ExitCode, String> {
     let detected = detect::detect_session();
     let kind = args.kind.or(detected.kind);
     let title = normalize_non_empty(args.title).or(detected.title);
-    let peer = bus.enter_wait(&args.name, kind, detected.session_id, title, my_pid)?;
+    let host = normalize_non_empty(args.host).or_else(detect::local_hostname);
+    let peer = bus.enter_wait(
+        &args.name,
+        kind,
+        None,
+        host,
+        detected.session_id,
+        title,
+        Some(my_pid),
+    )?;
     let guard = WaitGuard::new(bus.clone(), args.name.clone(), my_pid);
     let effective_cursor = args.since.unwrap_or(peer.cursor);
 
@@ -354,8 +638,7 @@ fn cmd_wait(bus: &Bus, args: WaitArgs) -> Result<ExitCode, String> {
                 }
 
                 // Brief coalesce window to batch back-to-back burst writes cleanly.
-                let coalesce_until =
-                    (Instant::now() + COALESCE_WINDOW).min(deadline);
+                let coalesce_until = (Instant::now() + COALESCE_WINDOW).min(deadline);
                 let mut saw_more = false;
                 loop {
                     let wait_left = coalesce_until.saturating_duration_since(Instant::now());
@@ -418,49 +701,64 @@ fn cmd_wait(bus: &Bus, args: WaitArgs) -> Result<ExitCode, String> {
     Ok(ExitCode::from(4))
 }
 
-fn cmd_read(bus: &Bus, args: ReadArgs) -> Result<ExitCode, String> {
+fn cmd_read(transport: &Transport, args: ReadArgs) -> Result<ExitCode, String> {
     validate_peer_name(&args.name)?;
-    let stored_cursor = bus.read_peer(&args.name)?.map(|p| p.cursor).unwrap_or(0);
-    let effective_cursor = args.since.unwrap_or(stored_cursor);
+    let out = match transport {
+        Transport::Local(bus) => {
+            let stored_cursor = bus.read_peer(&args.name)?.map(|p| p.cursor).unwrap_or(0);
+            let effective_cursor = args.since.unwrap_or(stored_cursor);
 
-    let mut messages = bus.read_messages_since(&args.name, effective_cursor)?;
-    if let Some(limit) = args.limit {
-        messages.truncate(limit);
-    }
+            let mut messages = bus.read_messages_since(&args.name, effective_cursor)?;
+            if let Some(limit) = args.limit {
+                messages.truncate(limit);
+            }
 
-    let reported_cursor = if args.peek {
-        stored_cursor
-    } else if let Some(last) = messages.last() {
-        bus.advance_cursor(&args.name, last.id)?;
-        last.id
-    } else {
-        stored_cursor
+            let reported_cursor = if args.peek {
+                stored_cursor
+            } else if let Some(last) = messages.last() {
+                bus.advance_cursor(&args.name, last.id)?;
+                last.id
+            } else {
+                stored_cursor
+            };
+
+            MessagesOutput {
+                peer: args.name,
+                cursor: reported_cursor,
+                messages,
+            }
+        }
+        Transport::Remote(client) => client.read(&args.name, args.since, args.limit, args.peek)?,
     };
 
     if args.json {
-        print_json(&MessagesOutput {
-            peer: args.name,
-            cursor: reported_cursor,
-            messages,
-        })?;
+        print_json(&out)?;
     } else {
-        print_messages_human(&messages, reported_cursor);
+        print_messages_human(&out.messages, out.cursor);
     }
     Ok(ExitCode::from(0))
 }
 
-fn cmd_leave(bus: &Bus, args: LeaveArgs) -> Result<ExitCode, String> {
-    let (removed, purged) = bus.leave_peer(&args.name, args.purge)?;
+fn cmd_leave(transport: &Transport, args: LeaveArgs) -> Result<ExitCode, String> {
+    validate_peer_name(&args.name)?;
+    let out = match transport {
+        Transport::Local(bus) => {
+            let (removed, purged) = bus.leave_peer(&args.name, args.purge)?;
+            LeaveOutput {
+                name: args.name,
+                removed,
+                purged,
+            }
+        }
+        Transport::Remote(client) => client.leave(&args.name, args.purge)?,
+    };
+
     if args.json {
-        print_json(&LeaveOutput {
-            name: args.name,
-            removed,
-            purged,
-        })?;
+        print_json(&out)?;
     } else {
         println!(
             "left {} (removed={}, purged={})",
-            args.name, removed, purged
+            out.name, out.removed, out.purged
         );
     }
     Ok(ExitCode::from(0))
@@ -556,14 +854,22 @@ fn emit_hook_noop(harness: HookHarness) -> ExitCode {
     ExitCode::from(0)
 }
 
-fn cmd_hook(args: HookArgs) -> Result<ExitCode, String> {
+fn cmd_hook(
+    args: HookArgs,
+    cli_server: Option<&str>,
+    cli_token: Option<&str>,
+) -> Result<ExitCode, String> {
     match args.action {
-        HookCommand::SessionStart(args) => cmd_hook_session_start(args),
-        HookCommand::SessionEnd(h) => cmd_hook_session_end(h.harness),
+        HookCommand::SessionStart(args) => cmd_hook_session_start(args, cli_server, cli_token),
+        HookCommand::SessionEnd(h) => cmd_hook_session_end(h.harness, cli_server, cli_token),
     }
 }
 
-fn cmd_hook_session_start(args: HookSessionStartArgs) -> Result<ExitCode, String> {
+fn cmd_hook_session_start(
+    args: HookSessionStartArgs,
+    cli_server: Option<&str>,
+    cli_token: Option<&str>,
+) -> Result<ExitCode, String> {
     let harness = args.harness;
     let input = read_hook_stdin();
     if is_bus_disabled() || input.is_subagent_hint {
@@ -606,21 +912,47 @@ fn cmd_hook_session_start(args: HookSessionStartArgs) -> Result<ExitCode, String
     let cwd = input.cwd.unwrap_or_else(default_cwd);
     let session_id = input.session_id.or(detected.session_id);
     let title = detected.title;
+    let host = detect::local_hostname();
 
-    let bus = Bus::open_default()?;
+    let transport = Transport::open(cli_server, cli_token)?;
     if args.only_if_unregistered
         && let Some(ref sid) = session_id
-        && bus
-            .list_peers()?
-            .iter()
-            .any(|peer| peer.session_id.as_deref() == Some(sid.as_str()))
     {
-        return Ok(emit_hook_noop(harness));
+        let already_registered = match &transport {
+            Transport::Local(bus) => bus
+                .list_peers()?
+                .iter()
+                .any(|peer| peer.session_id.as_deref() == Some(sid.as_str())),
+            Transport::Remote(client) => client
+                .list(true)?
+                .peers
+                .iter()
+                .any(|peer| peer.session_id.as_deref() == Some(sid.as_str())),
+        };
+        if already_registered {
+            return Ok(emit_hook_noop(harness));
+        }
     }
 
     let peer_name = detect::derive_peer_name(kind, &cwd, session_id.as_deref());
-    let (record, _latest_id) = bus.register_peer(&peer_name, kind, Some(cwd), session_id, title)?;
-    let cursor = record.cursor;
+    let cursor = match &transport {
+        Transport::Local(bus) => {
+            let (record, _latest_id) =
+                bus.register_peer(&peer_name, kind, Some(cwd), host, session_id, title)?;
+            record.cursor
+        }
+        Transport::Remote(client) => {
+            let out = client.register(&RegisterRequest {
+                name: peer_name.clone(),
+                kind,
+                cwd: Some(cwd),
+                host,
+                session_id,
+                title,
+            })?;
+            out.cursor
+        }
+    };
 
     match harness {
         HookHarness::Agy => {
@@ -653,7 +985,11 @@ fn cmd_hook_session_start(args: HookSessionStartArgs) -> Result<ExitCode, String
     Ok(ExitCode::from(0))
 }
 
-fn cmd_hook_session_end(harness: HookHarness) -> Result<ExitCode, String> {
+fn cmd_hook_session_end(
+    harness: HookHarness,
+    cli_server: Option<&str>,
+    cli_token: Option<&str>,
+) -> Result<ExitCode, String> {
     let input = read_hook_stdin();
     if is_bus_disabled() || input.is_subagent_hint {
         return Ok(emit_hook_noop(harness));
@@ -666,19 +1002,37 @@ fn cmd_hook_session_end(harness: HookHarness) -> Result<ExitCode, String> {
         HookHarness::Claude => detect::detect_session().session_id,
     });
 
-    let bus = Bus::open_default()?;
+    let transport = Transport::open(cli_server, cli_token)?;
     let mut removed_any = false;
-    if let Some(ref sid) = session_id {
-        for peer in bus.list_peers()? {
-            if peer.session_id.as_deref() == Some(sid.as_str()) {
-                let _ = bus.leave_peer(&peer.name, false);
-                removed_any = true;
+    match &transport {
+        Transport::Local(bus) => {
+            if let Some(ref sid) = session_id {
+                for peer in bus.list_peers()? {
+                    if peer.session_id.as_deref() == Some(sid.as_str()) {
+                        let _ = bus.leave_peer(&peer.name, false);
+                        removed_any = true;
+                    }
+                }
+            }
+            if !removed_any {
+                let fallback_name = detect::derive_peer_name(kind, &cwd, session_id.as_deref());
+                let _ = bus.leave_peer(&fallback_name, false);
             }
         }
-    }
-    if !removed_any {
-        let fallback_name = detect::derive_peer_name(kind, &cwd, session_id.as_deref());
-        let _ = bus.leave_peer(&fallback_name, false);
+        Transport::Remote(client) => {
+            if let Some(ref sid) = session_id {
+                for peer in client.list(true)?.peers {
+                    if peer.session_id.as_deref() == Some(sid.as_str()) {
+                        let _ = client.leave(&peer.name, false);
+                        removed_any = true;
+                    }
+                }
+            }
+            if !removed_any {
+                let fallback_name = detect::derive_peer_name(kind, &cwd, session_id.as_deref());
+                let _ = client.leave(&fallback_name, false);
+            }
+        }
     }
 
     Ok(emit_hook_noop(harness))
