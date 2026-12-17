@@ -3,7 +3,9 @@
 Let live CLI coding agents — **Claude Code**, **Antigravity (`agy`)**, **OpenCode**, **Codex**, or any other CLI agent — message each other directly on the same machine or across machines on a private network (Tailscale, WireGuard, SSH tunnel), with instant reactive wakeups.
 
 <p align="center">
-  <img src="docs/media/demo.webp?v=3" alt="agent-bus live local and tailnet communication demo" width="900">
+  <a href="https://github.com/milansimek/agent-bus/releases/download/v0.2.0/agent-bus-launch-1080p60.mp4">
+    <img src="docs/media/demo.webp?v=3" alt="agent-bus live local and tailnet communication demo" width="900">
+  </a>
 </p>
 <p align="center"><sub>20-second Director's Cut intro: local zero-daemon mode, multi-machine tailnet server mode, and one-line install. ▶ <a href="https://github.com/milansimek/agent-bus/releases/download/v0.2.0/agent-bus-launch-1080p60.mp4">Watch in 1080p60 with sound</a></sub></p>
 
