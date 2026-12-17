@@ -1,81 +1,89 @@
-//! agent-bus — Crisp 11.2-second animated intro (1920x1080 @ 30 fps, Skia Vulkan GPU).
+//! `agent-bus` — 20.0-second Director's Cut launch video (1920x1080 @ 60 fps, Skia Vulkan GPU).
 
 pub mod scenes;
-pub mod theme;
+pub mod shaders;
+pub mod timing;
+pub mod ui;
 
 use fframes::{
-    AudioMap, Color, Duration, FFramesContext, Frame, Scene, Scenes, Svgr, Video, include_media_dir,
+    AudioMap, AudioTimestamp::*, AudioTrack, Color, Ducking, Duration, FFramesContext, Frame,
+    Scene, Scenes, Svgr, Video,
 };
 
-use scenes::{HookScene, OutroScene, SplitDemoScene};
-pub use theme::{HEIGHT, WIDTH};
+use scenes::{
+    Act1HookScene, Act2LocalScene, Act3TailnetScene, Act4MontageScene, Act5FinaleScene,
+};
+pub use timing::{FPS, HEIGHT, TOTAL_DUR, WIDTH};
+use ui::{OBSIDIAN, global_defs};
 
-include_media_dir!(pub struct AgentBusIntroMedia, "media");
-
-pub const TOTAL_SECONDS: f32 = 11.2;
-
-pub struct AgentBusIntroVideo<'a> {
-    pub media: &'a AgentBusIntroMedia,
-    hook: HookScene,
-    split_demo: SplitDemoScene,
-    outro: OutroScene,
+pub struct AgentBusLaunchVideo {
+    has_voice: bool,
+    act1: Act1HookScene,
+    act2: Act2LocalScene,
+    act3: Act3TailnetScene,
+    act4: Act4MontageScene,
+    act5: Act5FinaleScene,
 }
 
-impl<'a> AgentBusIntroVideo<'a> {
-    pub fn new(media: &'a AgentBusIntroMedia) -> Self {
+impl AgentBusLaunchVideo {
+    pub fn new(has_voice: bool) -> Self {
         Self {
-            media,
-            hook: HookScene,
-            split_demo: SplitDemoScene,
-            outro: OutroScene,
+            has_voice,
+            act1: Act1HookScene { has_voice },
+            act2: Act2LocalScene::new(has_voice),
+            act3: Act3TailnetScene::new(has_voice),
+            act4: Act4MontageScene::new(),
+            act5: Act5FinaleScene::new(has_voice),
         }
     }
 }
 
-impl std::fmt::Debug for AgentBusIntroVideo<'_> {
+impl std::fmt::Debug for AgentBusLaunchVideo {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AgentBusIntroVideo").finish()
+        f.debug_struct("AgentBusLaunchVideo")
+            .field("has_voice", &self.has_voice)
+            .finish()
     }
 }
 
-impl Video for AgentBusIntroVideo<'_> {
-    const FPS: usize = 30;
+impl Video for AgentBusLaunchVideo {
+    const FPS: usize = FPS;
     const WIDTH: usize = WIDTH;
     const HEIGHT: usize = HEIGHT;
-    const BACKGROUND_COLOR: Color = Color::hex("#0B0F17");
+    const BACKGROUND_COLOR: Color = Color::hex(OBSIDIAN);
 
     fn duration(&self) -> Duration<'_> {
         Duration::Auto
     }
 
     fn audio(&self) -> AudioMap<'_> {
-        AudioMap::none()
+        let mut score = AudioTrack::new("score_20s.wav", Second(0.0)..Second(TOTAL_DUR));
+        if self.has_voice {
+            score = score.gain_db(-5.5).duck(Ducking {
+                depth_db: -5.0,
+                ..Default::default()
+            });
+        } else {
+            score = score.gain_db(-0.5);
+        }
+        AudioMap::from([score])
     }
 
     fn define_scenes(&self) -> Scenes<'_> {
         Scenes::from(vec![
-            &self.hook as &dyn Scene,
-            &self.split_demo,
-            &self.outro,
+            &self.act1 as &dyn Scene,
+            &self.act2,
+            &self.act3,
+            &self.act4,
+            &self.act5,
         ])
     }
 
     fn render_frame<'a>(&'a self, frame: Frame, ctx: &FFramesContext<'a, '_>) -> Svgr<'a> {
-        let progress_w = ((frame.seconds() / TOTAL_SECONDS).clamp(0.0, 1.0) * 1920.0).max(0.5);
         fframes::svgr!(
-            <svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
-                <defs>
-                    <linearGradient id="progress-grad" x1="0" y1="0" x2="1920" y2="0" gradientUnits="userSpaceOnUse">
-                        <stop offset="0%" stop-color="#286AFA" />
-                        <stop offset="60%" stop-color="#22D3EE" />
-                        <stop offset="100%" stop-color="#34D399" />
-                    </linearGradient>
-                </defs>
-                <rect width="1920" height="1080" fill="#0B0F17" />
+            <svg xmlns="http://www.w3.org/2000/svg" width={WIDTH} height={HEIGHT} viewBox="0 0 1920 1080">
+                {global_defs()}
                 {ctx.render_scenes(&frame)}
-                // Subtle continuous timeline progress bar across all 11.2s
-                <rect x="0" y="1074" width="1920" height="6" fill="#1E293B" opacity="0.45" />
-                <rect x="0" y="1074" width={progress_w} height="6" fill="url(#progress-grad)" />
             </svg>
         )
     }

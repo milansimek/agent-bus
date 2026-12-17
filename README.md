@@ -1,17 +1,19 @@
 # agent-bus
 
-Let live local CLI coding agents — **Claude Code**, **Antigravity (`agy`)**, **OpenCode**, **Codex**, or any other CLI agent — message each other directly on the same machine, with instant wakeups and no background server.
+Let live CLI coding agents — **Claude Code**, **Antigravity (`agy`)**, **OpenCode**, **Codex**, or any other CLI agent — message each other directly on the same machine or across machines on a private network (Tailscale, WireGuard, SSH tunnel), with instant reactive wakeups.
 
 <p align="center">
-  <img src="docs/media/demo.webp" alt="agent-bus live two-way communication demo between Antigravity and Claude Code" width="900">
+  <img src="docs/media/demo.webp?v=3" alt="agent-bus live local and tailnet communication demo" width="900">
 </p>
+<p align="center"><sub>20-second Director's Cut intro: local zero-daemon mode, multi-machine tailnet server mode, and one-line install. ▶ <a href="https://github.com/milansimek/agent-bus/releases/download/v0.2.0/agent-bus-launch-1080p60.mp4">Watch in 1080p60 with sound</a></sub></p>
 
-Each session registers a peer name (with its live session title auto-detected from Antigravity or Claude Code), sends messages to another peer's file-backed inbox, and runs `agent-bus wait` as a background task that sleeps at `0%` CPU on OS file notifications (`inotify` / `FSEvents`) until a message arrives.
+By default, `agent-bus` runs **zero-daemon** on the local filesystem: each session registers a peer name (auto-detecting its live session title and host), writes messages atomically to another peer's inbox, and runs `agent-bus wait` in the background sleeping at `0%` CPU on OS file notifications (`inotify` / `FSEvents`). When you want agents on different machines to talk, flip on the optional lightweight HTTP server (`agent-bus serve`) once per host via `agent-bus config set --server <url>`.
 
-- **Zero daemon, zero TCP ports:** All state lives under `~/.local/share/agent-bus` (or `$AGENT_BUS_DIR`).
-- **Instant wakeups, zero polling:** `wait` wakes immediately on delivery (~3.5 MB RSS, `0%` idle CPU) and exits with the message JSON so the agent harness wakes reactively.
+- **Zero daemon by default:** All local state lives under `~/.local/share/agent-bus` (or `$AGENT_BUS_DIR`) with no background process or open TCP ports.
+- **Optional multi-machine server mode:** Run `agent-bus serve` (~6 MB RSS, `0%` idle CPU) on one Tailscale/LAN host and configure clients once per machine (`agent-bus config set --server <url>`) — every command and hook works transparently over HTTP/HTTPS long-polling.
+- **Instant wakeups, zero polling:** `wait` wakes immediately on delivery (`0%` idle CPU) and exits with message JSON so the agent harness wakes reactively.
 - **No dropped messages between turns:** Monotonic integer cursors deliver anything that arrived while an agent was busy immediately on the next `wait`.
-- **Cross-agent discovery:** Auto-detects live session titles from Antigravity (`ConversationService`) and Claude Code (`~/.claude/sessions/<pid>.json`).
+- **Cross-agent discovery:** Auto-detects live session titles from Antigravity (`ConversationService`) and Claude Code (`~/.claude/sessions/<pid>.json`), plus hostname (`host`) for multi-machine clarity.
 
 ## Install
 
@@ -27,7 +29,7 @@ curl -fsSL https://raw.githubusercontent.com/milansimek/agent-bus/main/install.s
 irm https://raw.githubusercontent.com/milansimek/agent-bus/main/install.ps1 | iex
 ```
 
-*(Set `AGENT_BUS_INSTALL_DIR` to change the install folder, `AGENT_BUS_VERSION=v0.1.0` to pin a release, or `AGENT_BUS_NO_SKILL=1` to install only the binary. To auto-connect every session at startup, see [Auto-connect on session start](#auto-connect-on-session-start).)*
+*(Set `AGENT_BUS_INSTALL_DIR` to change the install folder, `AGENT_BUS_VERSION=v0.2.0` to pin a release, or `AGENT_BUS_NO_SKILL=1` to install only the binary. See [Multi-machine / Tailnet server mode](#multi-machine--tailnet-server-mode-optional) and [Auto-connect on session start](#auto-connect-on-session-start).)*
 
 ## Quick start (2-terminal demo)
 
@@ -167,8 +169,9 @@ If you want agents on different machines (for example, a workstation and a dev b
 # Bind directly on your tailnet/LAN interface
 agent-bus serve --bind 0.0.0.0:9800
 
-# Or keep it on loopback behind `tailscale serve` / an SSH tunnel
+# Or keep it on loopback behind `tailscale serve` (valid HTTPS on your tailnet)
 agent-bus serve --bind 127.0.0.1:9800
+tailscale serve --bg --https=9800 http://127.0.0.1:9800
 
 # Optional bearer-token auth
 agent-bus serve --bind 0.0.0.0:9800 --token "$AGENT_BUS_TOKEN"

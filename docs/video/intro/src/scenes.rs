@@ -1,1032 +1,1466 @@
-//! Scenes for the agent-bus 11.2-second animated intro:
-//! - Scene 1: `HookScene` (0.0s .. 2.4s) — Brand lockup + 4 supported agent pills
-//! - Scene 2: `SplitDemoScene` (2.4s .. 8.8s, 0.35s overlap) — Live two-way file-backed demo
-//! - Scene 3: `OutroScene` (8.8s .. 11.2s, 0.35s overlap) — 3 stat cards + one-liner install
+//! 5-Act Director's Cut Scenes for the 20.0-second `agent-bus` Launch Video (1920x1080 @ 60 fps):
+//! - Act 1 (0.0s .. 3.5s): Warm Porcelain kinetic word slams -> Electric Cobalt circular aperture wipe
+//! - Act 2 (3.5s .. 8.5s): Pure Obsidian + SkSL spotlight + macro zoom pull-back -> local zero-daemon split demo
+//! - Act 3 (8.5s .. 14.0s): Deep Highland Emerald + SkSL aurora + whip-pan -> 3D DoF focus-rack across tailnet hosts
+//! - Act 4 (14.0s .. 17.0s): Beat-locked full-bleed slam montage -> SkSL converging tension tunnel -> 125ms vacuum breath
+//! - Act 5 (17.0s .. 20.0s): Pure Obsidian sub-drop climax finale + anamorphic SkSL flare sweep + 1-line install
 
-use fframes::{Duration, FFramesContext, Frame, Overlap, Scene, Svgr, Transform};
-
-use crate::theme::{
-    AMBER, AMBER_BRIGHT, AMBER_SOFT_BG, BLUE, BLUE_BRIGHT, BLUE_SOFT_BG, BORDER, BORDER_SOFT,
-    CYAN_BRIGHT, DIM, EMERALD, EMERALD_BRIGHT, EMERALD_SOFT_BG, FONT_MONO, FONT_SANS, HEADER_BG,
-    INK, INK_SOFT, MUTED, PANEL_BG, SUBBAR_BG, aura_bg, bolt_icon, bus_emblem, check_icon, clamp01,
-    fade_in, scale_about, scene_fade, smoothstep, spring_val, subtle_grid, typed_text,
+use fframes::{
+    AudioMap, AudioTimestamp::*, AudioTrack, Duration, FFramesContext, Frame, Scene, Shader,
+    ShaderUniforms, Svgr, Transform,
 };
 
-// ===========================================================================
-// SCENE 1 — HOOK / LOCKUP (0.0s .. 2.4s)
-// ===========================================================================
+use crate::shaders::{
+    SHADER_FINALE_FLARE, SHADER_LOCAL_SPOTLIGHT, SHADER_TAILNET_AURORA, SHADER_TENSION_TUNNEL,
+};
+use crate::timing::*;
+use crate::ui::*;
+
+// ============================================================================
+// ACT 1 (0.0s .. 3.5s): KINETIC WORD SLAMS + CIRCULAR COBALT APERTURE WIPE
+// ============================================================================
 
 #[derive(Debug)]
-pub struct HookScene;
+pub struct Act1HookScene {
+    pub has_voice: bool,
+}
 
-impl Scene for HookScene {
+impl Scene for Act1HookScene {
     fn duration(&self) -> Duration<'_> {
-        Duration::Seconds(2.4)
+        Duration::Seconds(ACT1_DUR)
+    }
+
+    fn audio(&self) -> AudioMap<'_> {
+        let mut tracks = vec![
+            AudioTrack::new("accent_snap.wav", Second(A1_WORD2_AT)..Eof).gain_db(-9.5),
+            AudioTrack::new("accent_snap.wav", Second(A1_WORD3_AT)..Eof).gain_db(-9.0),
+            AudioTrack::new("aperture_whoosh.wav", Second(A1_WHOOSH_AT)..Eof).gain_db(-8.5),
+            AudioTrack::new("sub_drop.wav", Second(A1_APERTURE_AT)..Eof).gain_db(-8.0),
+        ];
+        if self.has_voice {
+            tracks.push(AudioTrack::new("vo_1.wav", Second(0.10)..Eof).voice());
+        }
+        AudioMap::from(tracks)
     }
 
     fn render_frame<'a>(&'a self, frame: Frame, _ctx: &FFramesContext<'a, '_>) -> Svgr<'a> {
         let t = frame.seconds();
-        // Visible immediately on frame 0; smooth cross-fade into Scene 2 over final 0.35s.
-        let envelope = scene_fade(&frame, 2.4, 0.0, 0.35);
+        let global_t = ACT1_START + t;
+        let pulse = beat_pulse(global_t);
 
-        let icon_scale = spring_val(&frame, 0.0, 0.88, 1.0, false).max(0.1);
-        let icon_float = (t * 2.2).sin() * 2.5;
+        // Phase A (0.0s .. 1.75s): Frame 0 is ALREADY bold on Warm Studio Porcelain!
+        let w1_scale = lerp_unclamped(1.07, 1.0, ease_out_cubic(progress(t, 0.0, 0.24)));
 
-        let title_y = spring_val(&frame, 0.04, 18.0, 0.0, false);
-        let sub_op = fade_in(&frame, 0.14);
-        let sub_y = spring_val(&frame, 0.14, 18.0, 0.0, false);
+        let w2_s = spring_pop(t, A1_WORD2_AT);
+        let w2_op = ease_out_cubic(progress(t, A1_WORD2_AT - 0.02, A1_WORD2_AT + 0.12));
+        let w2_ty = lerp_unclamped(56.0, 0.0, w2_s);
 
-        let pills: [(&str, f32, f32, &str, f32); 4] = [
-            ("Claude Code", 466.0, 258.0, AMBER_BRIGHT, 0.24),
-            ("Antigravity", 748.0, 246.0, BLUE_BRIGHT, 0.34),
-            ("OpenCode", 1018.0, 232.0, CYAN_BRIGHT, 0.44),
-            ("Codex", 1274.0, 180.0, EMERALD_BRIGHT, 0.54),
+        let w3_s = spring_pop(t, A1_WORD3_AT);
+        let w3_op = ease_out_cubic(progress(t, A1_WORD3_AT - 0.02, A1_WORD3_AT + 0.12));
+        let w3_ty = lerp_unclamped(56.0, 0.0, w3_s);
+
+        // Subtle kinetic convergence punch just before the 1.75s Cobalt aperture wipe
+        let pre_converge = ease_in_cubic(progress(t, 1.52, A1_APERTURE_AT + 0.08));
+        let words_scale = lerp(1.0, 0.92, pre_converge);
+
+        // Phase B (1.75s .. 3.50s): Circular Electric Cobalt (#1E44D8) Aperture Wipe
+        let show_aperture = t >= A1_APERTURE_AT - 0.01;
+        let ap_p = ease_out_expo(progress(t, A1_APERTURE_AT, A1_APERTURE_AT + 0.50));
+        let aperture_r = (2.0 + ap_p * 1280.0).max(2.0);
+        let ap_rim_op = if show_aperture && ap_p < 0.96 {
+            (1.0 - ap_p) * 0.88
+        } else {
+            0.0
+        };
+
+        let logo_s = spring_pop(t, A1_APERTURE_AT + 0.04);
+        let logo_scale = lerp_unclamped(0.68, 1.0, logo_s) * (1.0 + 0.024 * pulse);
+
+        let title_op = ease_out_cubic(progress(t, A1_APERTURE_AT + 0.14, A1_APERTURE_AT + 0.36));
+        let title_ty = lerp_unclamped(36.0, 0.0, spring_snap(t, A1_APERTURE_AT + 0.14));
+
+        let sub_op = ease_out_cubic(progress(t, A1_APERTURE_AT + 0.28, A1_APERTURE_AT + 0.52));
+
+        // Expanding beat-synced white rings around the glowing bus mark
+        let ring1_p = ((t - A1_APERTURE_AT).max(0.0) * 0.78) % 1.0;
+        let ring1_r = (86.0 + ring1_p * 190.0).max(2.0);
+        let ring1_op = if t >= A1_APERTURE_AT {
+            (1.0 - ring1_p) * (0.36 + 0.14 * pulse)
+        } else {
+            0.0
+        };
+        let ring2_p = (((t - A1_APERTURE_AT).max(0.0) + 0.5) * 0.78) % 1.0;
+        let ring2_r = (86.0 + ring2_p * 190.0).max(2.0);
+        let ring2_op = if t >= A1_APERTURE_AT + 0.25 {
+            (1.0 - ring2_p) * (0.24 + 0.10 * pulse)
+        } else {
+            0.0
+        };
+
+        // 4 crisp pills springing in with SPRING_SNAPPY (balanced symmetric padding)
+        let pill_specs: [(&str, f32, f32, &str, f32); 4] = [
+            ("Claude Code", 417.0, 286.0, AMBER, A1_APERTURE_AT + 0.28),
+            ("Antigravity", 731.0, 264.0, COBALT_CYAN, A1_APERTURE_AT + 0.37),
+            ("OpenCode", 1023.0, 256.0, EMERALD_MINT, A1_APERTURE_AT + 0.46),
+            ("Codex", 1307.0, 196.0, VIOLET, A1_APERTURE_AT + 0.55),
         ];
 
-        let pill_nodes: Vec<Svgr<'a>> = pills
-            .into_iter()
-            .map(|(label, x, w, dot, at)| {
-                let py = spring_val(&frame, at, 22.0, 0.0, true);
-                let pop = fade_in(&frame, at);
-                fframes::svgr!(
-                    <g opacity={pop} transform={Transform::translate(x, 638.0 + py)}>
-                        <rect x="0" y="0" width={w} height="64" rx="32" fill="#121A2A" stroke="#283752" stroke-width="1.6" />
-                        <circle cx="30" cy="32" r="6.5" fill={dot} />
-                        <text x="52" y="41" font-family={FONT_SANS} font-size="25" font-weight="600" fill={INK_SOFT}>
-                            {label}
-                        </text>
-                    </g>
-                )
-            })
-            .collect();
+        let mut pill_nodes = Vec::with_capacity(4);
+        for (label, px, pw, dot, at) in pill_specs {
+            let py = spring_snappy(&frame, at, 38.0, 0.0);
+            let op = ease_out_cubic(progress(t, at, at + 0.16));
+            if op <= 0.01 {
+                continue;
+            }
+            pill_nodes.push(fframes::svgr!(
+                <g opacity={op} transform={Transform::translate(0.0, py)}>
+                    <rect x={px} y="676" width={pw} height="74" rx="37" fill="#0B1B66" opacity="0.34" />
+                    {status_pill(
+                        px,
+                        668.0,
+                        pw,
+                        74.0,
+                        "#1431A8",
+                        "#7DA2FF",
+                        WHITE,
+                        label,
+                        Some(dot),
+                        30.0,
+                        false,
+                    )}
+                </g>
+            ));
+        }
 
-        let footer_op = fade_in(&frame, 0.72);
-        let glow_r = 175.0 + (t * 2.4).sin() * 8.0;
+        let cobalt_layer = if show_aperture {
+            Some(fframes::svgr!(
+                <g>
+                    <defs>
+                        <clipPath id="a1_aperture_clip">
+                            <circle cx="960" cy="520" r={aperture_r} />
+                        </clipPath>
+                    </defs>
+                    <g clip-path="url(#a1_aperture_clip)">
+                        <rect width="1920" height="1080" fill="url(#ab_cobalt_stage)" />
+                        <rect width="1920" height="1080" fill="url(#ab_dark_grid)" />
+
+                        // Expanding studio pulse rings
+                        <circle cx="960" cy="252" r={ring1_r} fill="none" stroke={WHITE} stroke-width="2.4" opacity={ring1_op} />
+                        <circle cx="960" cy="252" r={ring2_r} fill="none" stroke={COBALT_CYAN} stroke-width="1.8" opacity={ring2_op} />
+
+                        // Crisp white glowing two-way bus mark
+                        {camera_rig(
+                            960.0,
+                            252.0,
+                            logo_scale,
+                            0.0,
+                            0.0,
+                            0.0,
+                            bus_emblem(960.0, 252.0, 152.0, true),
+                        )}
+
+                        // Monumental White Wordmark
+                        <g opacity={title_op} transform={Transform::translate(0.0, title_ty)}>
+                            <text
+                                x="960"
+                                y="486"
+                                text-anchor="middle"
+                                font-family={FONT_SANS}
+                                font-weight="800"
+                                font-size="148"
+                                letter-spacing="-5.5"
+                                fill={WHITE}
+                            >"agent-bus"</text>
+                        </g>
+
+                        // Crisp subtitle
+                        <g opacity={sub_op}>
+                            <text
+                                x="960"
+                                y="572"
+                                text-anchor="middle"
+                                font-family={FONT_SANS}
+                                font-weight="500"
+                                font-size="40"
+                                letter-spacing="-0.4"
+                                fill={COBALT_PALE}
+                            >"Live messaging for coding agents."</text>
+                        </g>
+
+                        // 4 agent pills springing in with SPRING_SNAPPY
+                        {pill_nodes}
+                    </g>
+                    // Luminous cyan rim along the opening Cobalt aperture edge
+                    <circle cx="960" cy="520" r={aperture_r} fill="none" stroke={COBALT_CYAN} stroke-width="8" opacity={ap_rim_op} />
+                </g>
+            ))
+        } else {
+            None
+        };
 
         fframes::svgr!(
-            <g opacity={envelope}>
-                <defs>
-                    <radialGradient id="s1-glow" cx="50%" cy="50%" r="50%">
-                        <stop offset="0%" stop-color="#286AFA" stop-opacity="0.40" />
-                        <stop offset="55%" stop-color="#059669" stop-opacity="0.14" />
-                        <stop offset="100%" stop-color="#0B0F17" stop-opacity="0" />
-                    </radialGradient>
-                </defs>
+            <g>
+                // Warm Studio Porcelain background (frame 0 already vivid!)
+                <rect width="1920" height="1080" fill="url(#ab_porcelain_stage)" />
+                <rect width="1920" height="1080" fill="url(#ab_porcelain_grid)" />
 
-                {aura_bg(&frame)}
-                {subtle_grid("s1-grid")}
+                // Giant 185px kinetic word slams
+                {camera_rig(
+                    960.0,
+                    540.0,
+                    words_scale,
+                    0.0,
+                    0.0,
+                    0.0,
+                    fframes::svgr!(
+                        <g>
+                            {camera_rig(
+                                960.0,
+                                310.0,
+                                w1_scale,
+                                0.0,
+                                0.0,
+                                0.0,
+                                fframes::svgr!(
+                                    <text
+                                        x="960"
+                                        y="366"
+                                        text-anchor="middle"
+                                        font-family={FONT_SANS}
+                                        font-weight="800"
+                                        font-size="185"
+                                        letter-spacing="-7"
+                                        fill={INK_DARK}
+                                    >"STOP"</text>
+                                ),
+                            )}
 
-                // Studio glow behind emblem
-                <circle cx="960" cy="278" r={glow_r} fill="url(#s1-glow)" />
+                            <g opacity={w2_op} transform={Transform::translate(0.0, w2_ty)}>
+                                <text
+                                    x="960"
+                                    y="578"
+                                    text-anchor="middle"
+                                    font-family={FONT_SANS}
+                                    font-weight="800"
+                                    font-size="185"
+                                    letter-spacing="-7"
+                                    fill={COBALT_ELECTRIC}
+                                >"COPY-PASTING"</text>
+                            </g>
 
-                // Geometric agent-bus emblem
-                <g transform={Transform::translate(0.0, icon_float)}>
-                    <g transform={scale_about(960.0, 278.0, icon_scale)}>
-                        {bus_emblem(960.0, 278.0, 114.0, "s1-emblem")}
-                    </g>
-                </g>
+                            <g opacity={w3_op} transform={Transform::translate(0.0, w3_ty)}>
+                                <text
+                                    x="960"
+                                    y="790"
+                                    text-anchor="middle"
+                                    font-family={FONT_SANS}
+                                    font-weight="800"
+                                    font-size="185"
+                                    letter-spacing="-8.5"
+                                    fill={INK_DARK}
+                                >"BETWEEN AGENTS."</text>
+                            </g>
+                        </g>
+                    ),
+                )}
 
-                // Main title lockup
-                <g transform={Transform::translate(0.0, title_y)}>
-                    <text
-                        x="960"
-                        y="468"
-                        text-anchor="middle"
-                        font-family={FONT_SANS}
-                        font-size="112"
-                        font-weight="800"
-                        letter-spacing="-3.5"
-                        fill={INK}
-                    >
-                        "agent-bus"
-                    </text>
-                </g>
-
-                // Concise subtitle
-                <g opacity={sub_op} transform={Transform::translate(0.0, sub_y)}>
-                    <text
-                        x="960"
-                        y="550"
-                        text-anchor="middle"
-                        font-family={FONT_SANS}
-                        font-size="38"
-                        font-weight="500"
-                        fill={MUTED}
-                    >
-                        "Zero-daemon local message bus for live CLI coding agents"
-                    </text>
-                </g>
-
-                // 4 staggered agent pills
-                {pill_nodes}
-
-                // Micro architecture strip
-                <text
-                    x="960"
-                    y="776"
-                    text-anchor="middle"
-                    font-family={FONT_MONO}
-                    font-size="21"
-                    font-weight="500"
-                    fill={DIM}
-                    opacity={footer_op}
-                >
-                    "~/.local/share/agent-bus  ·  inotify / FSEvents  ·  native Rust"
-                </text>
+                // Circular Cobalt aperture wipe reveal
+                {cobalt_layer}
             </g>
         )
     }
 }
 
-// ===========================================================================
-// SCENE 2 — LIVE TWO-WAY SPLIT-SCREEN DEMO (2.4s .. 8.8s, 0.35s overlap)
-// ===========================================================================
+// ============================================================================
+// ACT 2 (3.5s .. 8.5s): LOCAL ZERO-DAEMON MODE + MACRO ZOOM PULL-BACK
+// ============================================================================
 
-#[derive(Debug)]
-pub struct SplitDemoScene;
+pub struct Act2LocalScene {
+    pub has_voice: bool,
+    spotlight: Shader,
+}
 
-impl Scene for SplitDemoScene {
+impl std::fmt::Debug for Act2LocalScene {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Act2LocalScene").finish()
+    }
+}
+
+impl Act2LocalScene {
+    pub fn new(has_voice: bool) -> Self {
+        Self {
+            has_voice,
+            spotlight: Shader::sksl(SHADER_LOCAL_SPOTLIGHT),
+        }
+    }
+}
+
+impl Scene for Act2LocalScene {
     fn duration(&self) -> Duration<'_> {
-        Duration::Seconds(6.4)
+        Duration::Seconds(ACT2_DUR)
     }
 
-    fn overlap(&self) -> Overlap {
-        Overlap::Previous(0.35)
+    fn audio(&self) -> AudioMap<'_> {
+        let mut tracks = vec![
+            AudioTrack::new("packet_ping.wav", Second(A2_PKT1_START)..Eof).gain_db(-10.0),
+            AudioTrack::new("accent_snap.wav", Second(A2_PKT1_END)..Eof).gain_db(-9.5),
+            AudioTrack::new("packet_ping.wav", Second(A2_PKT2_START)..Eof).gain_db(-10.0),
+            AudioTrack::new("accent_snap.wav", Second(A2_PKT2_END)..Eof).gain_db(-9.5),
+        ];
+        if self.has_voice {
+            tracks.push(AudioTrack::new("vo_2.wav", Second(0.10)..Eof).voice());
+        }
+        AudioMap::from(tracks)
     }
 
     fn render_frame<'a>(&'a self, frame: Frame, _ctx: &FFramesContext<'a, '_>) -> Svgr<'a> {
         let t = frame.seconds();
-        // Scene starts at global 2.05s (overlap) and ends at global 8.80s (length 6.75s).
-        let g = 2.05 + t;
-        let envelope = scene_fade(&frame, 6.75, 0.35, 0.35);
+        let global_t = ACT2_START + t;
+        let pulse = beat_pulse(global_t);
 
-        let header_op = fade_in(&frame, 0.12);
-        let header_y = spring_val(&frame, 0.12, 18.0, 0.0, true);
-        let panels_y = spring_val(&frame, 0.18, 24.0, 0.0, true);
-        let panels_op = fade_in(&frame, 0.16);
+        // Macro angled hero terminal zoom (1.45x, -1.6 deg) pulling back smoothly to full split stage
+        let pull_p = ease_in_out_cubic(progress(t, 0.0, A2_PULLBACK_END));
+        let cam_scale = lerp(1.45, 1.0, pull_p);
+        let cam_rot = lerp(-1.6, 0.0, pull_p);
+        let cam_pan_x = lerp(240.0, 0.0, pull_p);
+        let cam_pan_y = lerp(-20.0, 0.0, pull_p);
 
-        // Subtle breathing dot for listening terminals
-        let wait_pulse = 0.45 + 0.55 * ((g * 4.2).sin() * 0.5 + 0.5);
+        // Packet 1 (Right -> Center 0001.json -> Left) & Packet 2 (Left -> Center 0002.json -> Right)
+        let pkt1_p = ease_in_out_cubic(progress(t, A2_PKT1_START, A2_PKT1_END));
+        let pkt1_active = t >= A2_PKT1_START && t <= A2_PKT1_END;
+        let woken = t >= A2_PKT1_END;
 
-        // -------------------------------------------------------------------
-        // RIGHT TERMINAL (Claude Code / claude-frontend) — sends #1, then waits, wakes on #2
-        // -------------------------------------------------------------------
-        let r_send_1 = "agent-bus send agy-backend \\";
-        let r_send_2 = "\"Add currency to GET /v2/orders?\" \\";
-        let r_send_3 = "--from claude-frontend";
-        let r_send_all = format!("{r_send_1}\n{r_send_2}\n{r_send_3}");
-        let r_typed = typed_text(&r_send_all, g, 2.60, 0.92);
-        let mut r_lines = r_typed.split('\n');
-        let r_l1 = r_lines.next().unwrap_or("").to_string();
-        let r_l2 = r_lines.next().unwrap_or("").to_string();
-        let r_l3 = r_lines.next().unwrap_or("").to_string();
+        let pkt2_p = ease_in_out_cubic(progress(t, A2_PKT2_START, A2_PKT2_END));
+        let pkt2_active = t >= A2_PKT2_START && t <= A2_PKT2_END;
+        let replied = t >= A2_PKT2_END;
 
-        // Caret position while typing right send command (2.50s .. 3.58s)
-        let r_caret_vis = g >= 2.50 && g < 3.58;
-        let (r_cx, r_cy) = if r_typed.contains('\n') {
-            if r_typed.matches('\n').count() >= 2 {
-                (1134.0 + (r_l3.chars().count() as f32) * 12.1 + 2.0, 377.0)
-            } else {
-                (1134.0 + (r_l2.chars().count() as f32) * 12.1 + 2.0, 341.0)
-            }
+        // Dynamic SkSL spotlight tracking the action across the stage
+        let focus_x = if pkt1_active {
+            lerp(0.76, 0.24, pkt1_p)
+        } else if pkt2_active {
+            lerp(0.24, 0.76, pkt2_p)
+        } else if replied {
+            0.74
+        } else if woken {
+            0.24
         } else {
-            (1134.0 + (r_l1.chars().count() as f32) * 12.1 + 2.0, 305.0)
+            lerp(0.24, 0.72, ease_in_out_cubic(progress(t, 0.55, 1.45)))
         };
-
-        let r_sent_op = clamp01((g - 3.60) / 0.16);
-
-        // Right terminal arms wait (4.55s .. 5.32s)
-        let r_wait_cmd = typed_text("agent-bus wait claude-frontend --json", g, 4.55, 0.72);
-        let r_wait_block_op = clamp01((g - 4.50) / 0.16);
-        let r_wait_caret_vis = g >= 4.55 && g < 5.33;
-        let r_wait_cx = 1134.0 + (r_wait_cmd.chars().count() as f32) * 12.0;
-        let r_is_listening = g >= 5.35 && g < 7.40;
-        let r_woken = g >= 7.40;
-        let r_wait_status_op = if g >= 5.35 {
-            if r_woken { 0.45 } else { clamp01((g - 5.35) / 0.16) }
+        let wake_amt = if woken {
+            ease_out_cubic(progress(t, A2_PKT1_END, A2_PKT1_END + 0.35))
         } else {
             0.0
         };
 
-        // Right terminal wake border glow + received reply card (#2 at 7.40s)
-        let r_wake_flash = if g >= 7.40 {
-            let dt = g - 7.40;
-            (0.28 + 0.72 * (-dt * 3.2).exp()).clamp(0.0, 1.0)
+        let bg_layer = self.spotlight.draw(
+            &frame,
+            ShaderUniforms::new()
+                .float("uTime", t)
+                .float("uFocusX", focus_x)
+                .float("uWake", wake_amt)
+                .float("uBeat", pulse),
+        );
+
+        let header_op = ease_out_cubic(progress(t, 0.50, 1.05));
+        let header_ty = lerp(-20.0, 0.0, header_op);
+
+        // Left terminal wake glow & content animations
+        let left_border = if woken { EMERALD_MINT } else { DARK_BORDER_STRONG };
+        let wake_flash = if woken {
+            (1.0 - progress(t, A2_PKT1_END, A2_PKT1_END + 0.45)) * 0.85
         } else {
             0.0
         };
-        let r_reply_op = clamp01((g - 7.40) / 0.18);
-        let r_reply_y = (1.0 - smoothstep((g - 7.40) / 0.26)) * 14.0;
+        let msg_in_op = ease_out_cubic(progress(t, A2_PKT1_END, A2_PKT1_END + 0.22));
+        let msg_in_ty = lerp_unclamped(22.0, 0.0, spring_snap(t, A2_PKT1_END));
 
-        // -------------------------------------------------------------------
-        // LEFT TERMINAL (Antigravity / agy-backend) — listening -> wakes on #1 -> replies #2
-        // -------------------------------------------------------------------
-        let l_woken = g >= 4.50;
-        let l_wake_flash = if g >= 4.50 {
-            let dt = g - 4.50;
-            (0.26 + 0.74 * (-dt * 3.0).exp()).clamp(0.0, 1.0)
+        let reply_cmd = typed_text(
+            "$ agent-bus send --reply-to 1",
+            t,
+            A2_REPLY_TYPE_START,
+            A2_REPLY_TYPE_END,
+        );
+        let reply_body_op = ease_out_cubic(progress(t, A2_REPLY_TYPE_END - 0.08, A2_REPLY_TYPE_END + 0.14));
+
+        // Right terminal animations
+        let right_border = if replied {
+            EMERALD_MINT
+        } else if t >= A2_CMD_TYPE_START && !woken {
+            AMBER
+        } else {
+            DARK_BORDER_STRONG
+        };
+        let send_cmd = typed_text(
+            "$ agent-bus send agy-backend",
+            t,
+            A2_CMD_TYPE_START,
+            A2_CMD_TYPE_END,
+        );
+        let send_body_op = ease_out_cubic(progress(t, A2_CMD_TYPE_END - 0.12, A2_CMD_TYPE_END + 0.10));
+        let queued_op = ease_out_cubic(progress(t, A2_PKT1_START + 0.10, A2_PKT1_START + 0.30));
+        let reply_in_op = ease_out_cubic(progress(t, A2_PKT2_END, A2_PKT2_END + 0.22));
+        let reply_in_ty = lerp_unclamped(22.0, 0.0, spring_snap(t, A2_PKT2_END));
+
+        // Center atomic inbox animations
+        let inbox_file = if t >= A2_PKT2_START + 0.25 {
+            "0002.json"
+        } else {
+            "0001.json"
+        };
+        let inbox_pulse = if (pkt1_active && pkt1_p > 0.35 && pkt1_p < 0.70)
+            || (pkt2_active && pkt2_p > 0.35 && pkt2_p < 0.70)
+        {
+            1.0
         } else {
             0.0
         };
-        let l_wait1_op = if l_woken { 0.45 } else { 1.0 };
-
-        let l_recv_op = clamp01((g - 4.50) / 0.18);
-        let l_recv_y = (1.0 - smoothstep((g - 4.50) / 0.26)) * 14.0;
-
-        // Left terminal types reply (5.15s .. 6.42s)
-        let l_rep_1 = "agent-bus send claude-frontend \\";
-        let l_rep_2 = "\"Added currency (ISO-4217)\" --reply-to 1";
-        let l_rep_all = format!("{l_rep_1}\n{l_rep_2}");
-        let l_typed = typed_text(&l_rep_all, g, 5.15, 1.22);
-        let mut l_lines = l_typed.split('\n');
-        let l_l1 = l_lines.next().unwrap_or("").to_string();
-        let l_l2 = l_lines.next().unwrap_or("").to_string();
-        let l_rep_block_op = clamp01((g - 5.08) / 0.16);
-        let l_caret_vis = g >= 5.15 && g < 6.45;
-        let (l_cx, l_cy) = if l_typed.contains('\n') {
-            (118.0 + (l_l2.chars().count() as f32) * 12.1 + 2.0, 627.0)
+        let inbox_border = if t >= A2_PKT2_START {
+            EMERALD_MINT
+        } else if t >= A2_PKT1_START {
+            COBALT_CYAN
         } else {
-            (118.0 + (l_l1.chars().count() as f32) * 12.1 + 2.0, 591.0)
+            DARK_BORDER_STRONG
+        };
+        let inbox_scale = 1.0 + 0.06 * inbox_pulse + 0.015 * pulse;
+
+        // Luminous packet 1 arching cleanly above center inbox (Right 1112,462 -> Q 960,382 -> Left 808,462)
+        let pkt1_el = if pkt1_active {
+            let u = pkt1_p;
+            let inv = 1.0 - u;
+            let px = inv * inv * 1112.0 + 2.0 * inv * u * 960.0 + u * u * 808.0;
+            let py = inv * inv * 462.0 + 2.0 * inv * u * 382.0 + u * u * 462.0;
+            let u_tail = (u - 0.14).max(0.0);
+            let inv_t = 1.0 - u_tail;
+            let tx = inv_t * inv_t * 1112.0 + 2.0 * inv_t * u_tail * 960.0 + u_tail * u_tail * 808.0;
+            let ty = inv_t * inv_t * 462.0 + 2.0 * inv_t * u_tail * 382.0 + u_tail * u_tail * 462.0;
+            Some(fframes::svgr!(
+                <g>
+                    <line x1={tx} y1={ty} x2={px} y2={py} stroke={COBALT_CYAN} stroke-width="7" stroke-linecap="round" opacity="0.72" />
+                    <circle cx={px} cy={py} r="24" fill={COBALT_CYAN} opacity="0.30" />
+                    <circle cx={px} cy={py} r="10" fill={WHITE} />
+                </g>
+            ))
+        } else {
+            None
         };
 
-        let l_sent_op = clamp01((g - 6.48) / 0.16);
-
-        // Left terminal re-arms wait cleanly after sending reply (7.10s+)
-        let l_rearm_op = clamp01((g - 7.10) / 0.22);
-
-        // -------------------------------------------------------------------
-        // CENTER BUS ANIMATED PACKETS
-        // -------------------------------------------------------------------
-        // Packet #1: Right -> Center -> Left (3.70s .. 4.50s) along y = 468
-        let p1_active = g >= 3.70 && g <= 4.52;
-        let p1_p = smoothstep((g - 3.70) / 0.80);
-        let p1_x = 1074.0 - p1_p * 228.0; // 1074 -> 960 -> 846
-        let p1_op = if p1_active {
-            let fi = clamp01((g - 3.70) / 0.10);
-            let fo = clamp01((4.52 - g) / 0.08);
-            fi * fo
+        // Luminous packet 2 arching cleanly below center inbox (Left 808,660 -> Q 960,740 -> Right 1112,660)
+        let pkt2_el = if pkt2_active {
+            let u = pkt2_p;
+            let inv = 1.0 - u;
+            let px = inv * inv * 808.0 + 2.0 * inv * u * 960.0 + u * u * 1112.0;
+            let py = inv * inv * 660.0 + 2.0 * inv * u * 740.0 + u * u * 660.0;
+            let u_tail = (u - 0.14).max(0.0);
+            let inv_t = 1.0 - u_tail;
+            let tx = inv_t * inv_t * 808.0 + 2.0 * inv_t * u_tail * 960.0 + u_tail * u_tail * 1112.0;
+            let ty = inv_t * inv_t * 660.0 + 2.0 * inv_t * u_tail * 740.0 + u_tail * u_tail * 660.0;
+            Some(fframes::svgr!(
+                <g>
+                    <line x1={tx} y1={ty} x2={px} y2={py} stroke={EMERALD_MINT} stroke-width="7" stroke-linecap="round" opacity="0.72" />
+                    <circle cx={px} cy={py} r="24" fill={EMERALD_MINT} opacity="0.30" />
+                    <circle cx={px} cy={py} r="10" fill={WHITE} />
+                </g>
+            ))
         } else {
-            0.0
-        };
-        let p1_trail_w = (1080.0 - p1_x).clamp(1.0, 240.0);
-
-        // Packet #2: Left -> Center -> Right (6.60s .. 7.40s) along y = 696
-        let p2_active = g >= 6.60 && g <= 7.42;
-        let p2_p = smoothstep((g - 6.60) / 0.80);
-        let p2_x = 846.0 + p2_p * 228.0; // 846 -> 960 -> 1074
-        let p2_op = if p2_active {
-            let fi = clamp01((g - 6.60) / 0.10);
-            let fo = clamp01((7.42 - g) / 0.08);
-            fi * fo
-        } else {
-            0.0
-        };
-        let p2_trail_w = (p2_x - 840.0).clamp(1.0, 240.0);
-
-        // Center hub flash states
-        let hub_p1 = g >= 3.92 && g <= 4.46;
-        let hub_p2 = g >= 6.82 && g <= 7.36;
-        let (hub_bg, hub_stroke, hub_label_col, hub_top, hub_bot, hub_bot_col) = if hub_p1 {
-            ("#102340", BLUE_BRIGHT, BLUE_BRIGHT, "WRITE ATOMIC", "0001.json", "#E0F2FE")
-        } else if hub_p2 {
-            ("#0D2B21", EMERALD_BRIGHT, EMERALD_BRIGHT, "WRITE ATOMIC", "0002.json", "#D1FAE5")
-        } else {
-            ("#101726", BORDER, DIM, "ATOMIC INBOX", "inotify", MUTED)
+            None
         };
 
-        // Left & Right terminal border strokes
-        let l_border = if l_woken { EMERALD_BRIGHT } else { BORDER };
-        let r_border = if r_woken { EMERALD_BRIGHT } else { BORDER };
+        // Right terminal reveals cleanly once macro zoom has pulled back inside the 1920px viewport
+        let right_op = ease_out_cubic(progress(t, 0.86, 1.14));
 
-        fframes::svgr!(
-            <g opacity={envelope}>
-                {aura_bg(&frame)}
-                {subtle_grid("s2-grid")}
+        // Left status pills
+        let left_status = if woken {
+            status_pill(
+                98.0,
+                326.0,
+                348.0,
+                52.0,
+                EMERALD_SOFT_DARK,
+                EMERALD_MINT,
+                EMERALD_MINT,
+                "WOKEN IN 16ms",
+                Some(EMERALD_MINT),
+                28.0,
+                true,
+            )
+        } else {
+            fframes::svgr!(
+                <g>
+                    {status_pill(
+                        98.0,
+                        326.0,
+                        270.0,
+                        52.0,
+                        EMERALD_SOFT_DARK,
+                        EMERALD_BORDER,
+                        EMERALD_MINT,
+                        "listening",
+                        Some(EMERALD_MINT),
+                        28.0,
+                        true,
+                    )}
+                    {status_pill(
+                        386.0,
+                        326.0,
+                        366.0,
+                        52.0,
+                        DARK_WELL,
+                        DARK_BORDER,
+                        INK_LIGHT_MUTED,
+                        "0% CPU · inotify",
+                        None,
+                        28.0,
+                        true,
+                    )}
+                </g>
+            )
+        };
 
-                // Top centered header caption
-                <g opacity={header_op} transform={Transform::translate(0.0, header_y)}>
-                    <text
-                        x="960"
-                        y="64"
-                        text-anchor="middle"
-                        font-family={FONT_MONO}
-                        font-size="16"
-                        font-weight="600"
-                        letter-spacing="2.2"
-                        fill={BLUE_BRIGHT}
-                    >
-                        "LIVE TWO-WAY SESSION DEMO"
+        // Right status pill
+        let right_status = if replied {
+            status_pill(
+                1146.0,
+                326.0,
+                328.0,
+                52.0,
+                EMERALD_SOFT_DARK,
+                EMERALD_MINT,
+                EMERALD_MINT,
+                "REPLY #2 LIVE",
+                Some(EMERALD_MINT),
+                28.0,
+                true,
+            )
+        } else {
+            status_pill(
+                1146.0,
+                326.0,
+                220.0,
+                52.0,
+                AMBER_SOFT_DARK,
+                AMBER,
+                AMBER,
+                "active",
+                Some(AMBER),
+                28.0,
+                true,
+            )
+        };
+
+        let left_msg_box = if msg_in_op > 0.01 {
+            Some(fframes::svgr!(
+                <g opacity={msg_in_op} transform={Transform::translate(0.0, msg_in_ty)}>
+                    // Uniform hairline rounded inset card (ZERO colored side bars!)
+                    <rect x="98" y="514" width="676" height="142" rx="20" fill={COBALT_SOFT_DARK} stroke={COBALT_CYAN} stroke-opacity="0.72" stroke-width="1.6" />
+                    <text x="126" y="564" font-family={FONT_MONO} font-weight="700" font-size="28" fill={COBALT_CYAN}>
+                        "from claude-frontend  ·  #1"
                     </text>
-                    <text
-                        x="960"
-                        y="124"
-                        text-anchor="middle"
-                        font-family={FONT_SANS}
-                        font-size="44"
-                        font-weight="700"
-                        letter-spacing="-1.2"
-                        fill={INK}
-                    >
-                        "Instant file-backed wakeups — zero daemon, zero polling"
+                    <text x="126" y="618" font-family={FONT_SANS} font-weight="600" font-size="32" fill={WHITE}>
+                        "\"Auth API ready on /v2?\""
                     </text>
                 </g>
+            ))
+        } else {
+            None
+        };
 
-                // Main split-screen workspace
-                <g opacity={panels_op} transform={Transform::translate(0.0, panels_y)}>
-                    // =======================================================
-                    // LEFT TERMINAL: Antigravity (agy-backend)
-                    // =======================================================
-                    // Subtle emerald outer glow when woken
-                    {if l_wake_flash > 0.01 {
-                        Some(fframes::svgr!(
-                            <rect
-                                x="58"
-                                y="178"
-                                width="788"
-                                height="828"
-                                rx="22"
-                                fill="none"
-                                stroke={EMERALD_BRIGHT}
-                                stroke-width="5"
-                                opacity={l_wake_flash * 0.42}
-                            />
-                        ))
-                    } else {
-                        None
-                    }}
-
-                    // Window shadow + shell
-                    <rect x="70" y="196" width="776" height="816" rx="18" fill="#04070D" opacity="0.55" />
-                    <rect x="64" y="184" width="776" height="816" rx="18" fill={PANEL_BG} stroke={l_border} stroke-width="1.8" />
-
-                    // Window header chrome
-                    <path d="M 82 184 L 822 184 Q 840 184 840 202 L 840 242 L 64 242 L 64 202 Q 64 184 82 184 Z" fill={HEADER_BG} />
-                    <line x1="64" y1="242" x2="840" y2="242" stroke={BORDER_SOFT} stroke-width="1.2" />
-
-                    // Window dots
-                    <circle cx="92" cy="213" r="6" fill="#EF4444" />
-                    <circle cx="114" cy="213" r="6" fill="#F59E0B" />
-                    <circle cx="136" cy="213" r="6" fill="#22C55E" />
-
-                    // Agent badge
-                    <rect x="158" y="197" width="114" height="32" rx="16" fill={BLUE_SOFT_BG} stroke={BLUE} stroke-width="1.2" />
-                    <text x="215" y="218" text-anchor="middle" font-family={FONT_SANS} font-size="15" font-weight="600" fill={BLUE_BRIGHT}>
-                        "Antigravity"
+        let left_reply_el = if t >= A2_REPLY_TYPE_START {
+            Some(fframes::svgr!(
+                <g>
+                    <text x="98" y="724" font-family={FONT_MONO} font-weight="700" font-size="28" fill={EMERALD_MINT}>
+                        {reply_cmd}
                     </text>
-
-                    // Peer name + session title
-                    <text x="286" y="219" font-family={FONT_MONO} font-size="17" font-weight="700" fill={INK}>
-                        "agy-backend"
+                    <text x="126" y="776" font-family={FONT_SANS} font-weight="600" font-size="30" fill={EMERALD_PALE} opacity={reply_body_op}>
+                        "\"Live! All tests green.\""
                     </text>
-                    <text x="410" y="219" font-family={FONT_SANS} font-size="16" font-weight="500" fill={MUTED}>
-                        "· \"API Schema Work\""
+                </g>
+            ))
+        } else {
+            None
+        };
+
+        let right_send_el = if t >= A2_CMD_TYPE_START {
+            Some(fframes::svgr!(
+                <g>
+                    <text x="1146" y="446" font-family={FONT_MONO} font-weight="700" font-size="28" fill={AMBER}>
+                        {send_cmd}
                     </text>
-
-                    // Left status pill (listening -> woke in 16ms)
-                    {if l_woken {
-                        Some(fframes::svgr!(
-                            <g>
-                                <rect x="640" y="196" width="180" height="34" rx="17" fill="#103829" stroke={EMERALD_BRIGHT} stroke-width="1.4" />
-                                {bolt_icon(655.0, 204.0, EMERALD_BRIGHT)}
-                                <text x="676" y="219" font-family={FONT_SANS} font-size="16" font-weight="700" fill="#A7F3D0">
-                                    "woke in 16ms"
-                                </text>
-                            </g>
-                        ))
-                    } else {
-                        Some(fframes::svgr!(
-                            <g>
-                                <rect x="640" y="196" width="180" height="34" rx="17" fill={EMERALD_SOFT_BG} stroke={EMERALD} stroke-width="1.3" />
-                                <circle cx="670" cy="213" r="5" fill={EMERALD_BRIGHT} opacity={wait_pulse} />
-                                <text x="686" y="219" font-family={FONT_SANS} font-size="16" font-weight="600" fill={EMERALD_BRIGHT}>
-                                    "listening"
-                                </text>
-                            </g>
-                        ))
-                    }}
-
-                    // Sub-header strip
-                    <rect x="65" y="243" width="774" height="39" fill={SUBBAR_BG} />
-                    <line x1="64" y1="282" x2="840" y2="282" stroke={BORDER_SOFT} stroke-width="1.2" />
-                    <text x="92" y="268" font-family={FONT_MONO} font-size="15" font-weight="500" fill={DIM}>
-                        "~/dev/backend"
+                    <text x="1174" y="502" font-family={FONT_SANS} font-weight="600" font-size="30" fill={WHITE} opacity={send_body_op}>
+                        "\"Auth API ready on /v2?\""
                     </text>
-                    <text x="812" y="268" text-anchor="end" font-family={FONT_MONO} font-size="15" font-weight="600" fill={EMERALD_BRIGHT}>
-                        {if l_woken && l_rearm_op < 0.5 {
-                            "woken via inotify · 16ms"
-                        } else {
-                            "0% CPU · inotify"
-                        }}
+                    <text x="1146" y="564" font-family={FONT_MONO} font-weight="600" font-size="28" fill={COBALT_CYAN} opacity={queued_op}>
+                        "queued #1  ->  0001.json"
                     </text>
+                </g>
+            ))
+        } else {
+            None
+        };
 
-                    // Left Block 1: Initial wait command (always visible)
-                    <text x="92" y="326" font-family={FONT_MONO} font-size="20" font-weight="700" fill={BLUE_BRIGHT}>"$"</text>
-                    <text x="118" y="326" font-family={FONT_MONO} font-size="20" font-weight="500" fill={INK}>
-                        "agent-bus wait agy-backend --json"
+        let right_reply_box = if reply_in_op > 0.01 {
+            Some(fframes::svgr!(
+                <g opacity={reply_in_op} transform={Transform::translate(0.0, reply_in_ty)}>
+                    <rect x="1146" y="628" width="676" height="148" rx="20" fill={EMERALD_SOFT_DARK} stroke={EMERALD_MINT} stroke-opacity="0.80" stroke-width="1.6" />
+                    <text x="1174" y="680" font-family={FONT_MONO} font-weight="700" font-size="28" fill={EMERALD_MINT}>
+                        "reply #2  ·  agy-backend"
                     </text>
-                    <g opacity={l_wait1_op}>
-                        <circle cx="99" cy="356" r="4.5" fill={EMERALD_BRIGHT} opacity={if l_woken { 0.5 } else { wait_pulse }} />
-                        <text x="114" y="362" font-family={FONT_MONO} font-size="17" font-weight="400" fill={DIM}>
-                            "waiting on ~/.local/share/agent-bus/inbox/agy-backend ..."
-                        </text>
-                    </g>
-
-                    // Left Block 2: Received message #1 card (appears at 4.50s)
-                    {if l_recv_op > 0.01 {
-                        Some(fframes::svgr!(
-                            <g opacity={l_recv_op} transform={Transform::translate(0.0, l_recv_y)}>
-                                <rect x="92" y="396" width="720" height="166" rx="12" fill="#0C1C23" stroke={EMERALD} stroke-width="1.5" />
-                                <rect x="92" y="410" width="4.5" height="138" rx="2.2" fill={EMERALD_BRIGHT} />
-
-                                <rect x="114" y="412" width="136" height="28" rx="14" fill={EMERALD_SOFT_BG} stroke={EMERALD} stroke-width="1" />
-                                <text x="182" y="431" text-anchor="middle" font-family={FONT_MONO} font-size="14" font-weight="700" fill={EMERALD_BRIGHT}>
-                                    "RECEIVED #1"
-                                </text>
-                                <text x="264" y="431" font-family={FONT_SANS} font-size="16" font-weight="600" fill={INK_SOFT}>
-                                    "from claude-frontend"
-                                </text>
-                                <text x="792" y="431" text-anchor="end" font-family={FONT_MONO} font-size="14" font-weight="600" fill={EMERALD_BRIGHT}>
-                                    "16ms"
-                                </text>
-
-                                <text x="114" y="476" font-family={FONT_MONO} font-size="18.5" font-weight="500" fill="#CBD5E1">
-                                    "{ \"id\": 1, \"from\": \"claude-frontend\","
-                                </text>
-                                <text x="114" y="508" font-family={FONT_MONO} font-size="18.5" font-weight="600" fill={INK}>
-                                    "  \"body\": \"Add currency to GET /v2/orders?\" }"
-                                </text>
-                                <text x="114" y="542" font-family={FONT_MONO} font-size="15.5" font-weight="500" fill={DIM}>
-                                    "cursor → 1  ·  exit 0  ·  agent woke reactively"
-                                </text>
-                            </g>
-                        ))
-                    } else {
-                        None
-                    }}
-
-                    // Left Block 3: Typing reply command (5.15s .. 6.42s)
-                    {if l_rep_block_op > 0.01 {
-                        Some(fframes::svgr!(
-                            <g opacity={l_rep_block_op}>
-                                <text x="92" y="612" font-family={FONT_MONO} font-size="20" font-weight="700" fill={BLUE_BRIGHT}>"$"</text>
-                                <text x="118" y="612" font-family={FONT_MONO} font-size="20" font-weight="500" fill={INK}>
-                                    {l_l1}
-                                </text>
-                                <text x="118" y="648" font-family={FONT_MONO} font-size="20" font-weight="500" fill={INK}>
-                                    {l_l2}
-                                </text>
-                                {if l_caret_vis {
-                                    Some(fframes::svgr!(
-                                        <rect x={l_cx} y={l_cy} width="10" height="24" rx="2" fill={BLUE_BRIGHT} opacity="0.92" />
-                                    ))
-                                } else {
-                                    None
-                                }}
-                            </g>
-                        ))
-                    } else {
-                        None
-                    }}
-
-                    // Left Block 4: Sent #2 confirmation (6.48s+)
-                    {if l_sent_op > 0.01 {
-                        Some(fframes::svgr!(
-                            <g opacity={l_sent_op}>
-                                {check_icon(92.0, 686.0, EMERALD_BRIGHT)}
-                                <text x="118" y="700" font-family={FONT_MONO} font-size="19" font-weight="700" fill={EMERALD_BRIGHT}>
-                                    "sent #2"
-                                </text>
-                                <text x="218" y="700" font-family={FONT_MONO} font-size="19" font-weight="500" fill={MUTED}>
-                                    "recipient_listening:"
-                                </text>
-                                <text x="454" y="700" font-family={FONT_MONO} font-size="19" font-weight="700" fill={EMERALD_BRIGHT}>
-                                    "true"
-                                </text>
-                            </g>
-                        ))
-                    } else {
-                        None
-                    }}
-
-                    // Left Block 5: Re-armed wait (7.10s+)
-                    {if l_rearm_op > 0.01 {
-                        Some(fframes::svgr!(
-                            <g opacity={l_rearm_op}>
-                                <text x="92" y="760" font-family={FONT_MONO} font-size="19" font-weight="700" fill={BLUE_BRIGHT}>"$"</text>
-                                <text x="118" y="760" font-family={FONT_MONO} font-size="19" font-weight="500" fill={INK_SOFT}>
-                                    "agent-bus wait agy-backend --since 1 --json"
-                                </text>
-                                <circle cx="99" cy="790" r="4.5" fill={EMERALD_BRIGHT} opacity={wait_pulse} />
-                                <text x="114" y="796" font-family={FONT_MONO} font-size="16.5" font-weight="400" fill={DIM}>
-                                    "waiting on ~/.local/share/agent-bus/inbox/agy-backend ..."
-                                </text>
-                            </g>
-                        ))
-                    } else {
-                        None
-                    }}
-
-                    // Left terminal footer
-                    <line x1="64" y1="950" x2="840" y2="950" stroke={BORDER_SOFT} stroke-width="1.2" />
-                    <text x="92" y="980" font-family={FONT_MONO} font-size="15" font-weight="500" fill={DIM}>
-                        "peer: agy-backend"
+                    <text x="1174" y="736" font-family={FONT_SANS} font-weight="600" font-size="32" fill={WHITE}>
+                        "\"Live! All tests green.\""
                     </text>
-                    <text x="812" y="980" text-anchor="end" font-family={FONT_MONO} font-size="15" font-weight="500" fill={DIM}>
-                        {if l_woken { "cursor: 1" } else { "cursor: 0" }}
-                    </text>
+                </g>
+            ))
+        } else {
+            None
+        };
 
-                    // =======================================================
-                    // CENTER BUS COLUMN (x = 840 .. 1080, cx = 960)
-                    // =======================================================
-                    // Vertical bus spine
-                    <line
-                        x1="960"
-                        y1="312"
-                        x2="960"
-                        y2="896"
-                        stroke="#25344E"
-                        stroke-width="2"
-                        stroke-dasharray="5 7"
-                    />
-
-                    // Top directory pill
-                    <rect x="848" y="250" width="224" height="58" rx="14" fill="#111929" stroke="#283854" stroke-width="1.4" />
-                    <text x="960" y="273" text-anchor="middle" font-family={FONT_MONO} font-size="12.5" font-weight="700" letter-spacing="1.2" fill={BLUE_BRIGHT}>
-                        "FILE-BACKED BUS"
-                    </text>
-                    <text x="960" y="295" text-anchor="middle" font-family={FONT_MONO} font-size="13.5" font-weight="500" fill={MUTED}>
-                        "~/.local/share/agent-bus"
-                    </text>
-
-                    // Upper lane guide (Right -> Left at y = 468)
-                    <line x1="840" y1="468" x2="1080" y2="468" stroke="#223047" stroke-width="2" stroke-dasharray="5 6" />
-                    <polygon points="844,468 855,462 855,474" fill="#334563" />
-
-                    // Lower lane guide (Left -> Right at y = 696)
-                    <line x1="840" y1="696" x2="1080" y2="696" stroke="#223047" stroke-width="2" stroke-dasharray="5 6" />
-                    <polygon points="1076,696 1065,690 1065,702" fill="#334563" />
-
-                    // Center atomic hub node
-                    <rect x="864" y="548" width="192" height="68" rx="16" fill={hub_bg} stroke={hub_stroke} stroke-width="1.6" />
-                    <text x="960" y="575" text-anchor="middle" font-family={FONT_MONO} font-size="12.5" font-weight="700" letter-spacing="1.1" fill={hub_label_col}>
-                        {hub_top}
-                    </text>
-                    <text x="960" y="599" text-anchor="middle" font-family={FONT_MONO} font-size="16" font-weight="600" fill={hub_bot_col}>
-                        {hub_bot}
-                    </text>
-
-                    // Bottom zero-daemon badge
-                    <rect x="862" y="898" width="196" height="40" rx="20" fill="#0E1523" stroke={BORDER} stroke-width="1.3" />
-                    <text x="960" y="923" text-anchor="middle" font-family={FONT_MONO} font-size="13.5" font-weight="500" fill={DIM}>
-                        "0 daemons · 0 ports"
-                    </text>
-
-                    // =======================================================
-                    // RIGHT TERMINAL: Claude Code (claude-frontend)
-                    // =======================================================
-                    // Subtle emerald outer glow when reply arrives
-                    {if r_wake_flash > 0.01 {
-                        Some(fframes::svgr!(
-                            <rect
-                                x="1074"
-                                y="178"
-                                width="788"
-                                height="828"
-                                rx="22"
-                                fill="none"
-                                stroke={EMERALD_BRIGHT}
-                                stroke-width="5"
-                                opacity={r_wake_flash * 0.42}
-                            />
-                        ))
-                    } else {
-                        None
-                    }}
-
-                    // Window shadow + shell
-                    <rect x="1086" y="196" width="776" height="816" rx="18" fill="#04070D" opacity="0.55" />
-                    <rect x="1080" y="184" width="776" height="816" rx="18" fill={PANEL_BG} stroke={r_border} stroke-width="1.8" />
-
-                    // Window header chrome
-                    <path d="M 1098 184 L 1838 184 Q 1856 184 1856 202 L 1856 242 L 1080 242 L 1080 202 Q 1080 184 1098 184 Z" fill={HEADER_BG} />
-                    <line x1="1080" y1="242" x2="1856" y2="242" stroke={BORDER_SOFT} stroke-width="1.2" />
-
-                    // Window dots
-                    <circle cx="1108" cy="213" r="6" fill="#EF4444" />
-                    <circle cx="1130" cy="213" r="6" fill="#F59E0B" />
-                    <circle cx="1152" cy="213" r="6" fill="#22C55E" />
-
-                    // Agent badge
-                    <rect x="1174" y="197" width="118" height="32" rx="16" fill={AMBER_SOFT_BG} stroke={AMBER} stroke-width="1.2" />
-                    <text x="1233" y="218" text-anchor="middle" font-family={FONT_SANS} font-size="15" font-weight="600" fill={AMBER_BRIGHT}>
+        let right_terminal_el = if right_op > 0.01 {
+            Some(fframes::svgr!(
+                <g opacity={right_op}>
+                    {studio_card(1112.0, 214.0, 744.0, 704.0, 28.0, DARK_CARD_BG, right_border, if replied { 2.4 } else { 1.6 })}
+                    <rect x="1114" y="216" width="740" height="82" rx="26" fill={DARK_CARD_HEADER} />
+                    <rect x="1114" y="272" width="740" height="26" fill={DARK_CARD_HEADER} />
+                    <line x1="1114" y1="298" x2="1854" y2="298" stroke={DARK_BORDER} stroke-width="1.4" />
+                    <circle cx="1152" cy="257" r="8" fill="#FB7185" />
+                    <circle cx="1180" cy="257" r="8" fill="#FBBF24" />
+                    <circle cx="1208" cy="257" r="8" fill="#34D399" />
+                    <text x="1242" y="268" font-family={FONT_SANS} font-weight="800" font-size="32" fill={WHITE}>
                         "Claude Code"
                     </text>
+                    {status_pill(1498.0, 231.0, 330.0, 52.0, AMBER_SOFT_DARK, AMBER, AMBER, "claude-frontend", None, 28.0, true)}
 
-                    // Peer name + session title
-                    <text x="1306" y="219" font-family={FONT_MONO} font-size="17" font-weight="700" fill={INK}>
-                        "claude-frontend"
-                    </text>
-                    <text x="1468" y="219" font-family={FONT_SANS} font-size="16" font-weight="500" fill={MUTED}>
-                        "· \"Checkout UI\""
-                    </text>
-
-                    // Right status pill (active -> listening -> woke in 16ms)
-                    {if r_woken {
-                        Some(fframes::svgr!(
-                            <g>
-                                <rect x="1656" y="196" width="180" height="34" rx="17" fill="#103829" stroke={EMERALD_BRIGHT} stroke-width="1.4" />
-                                {bolt_icon(1671.0, 204.0, EMERALD_BRIGHT)}
-                                <text x="1692" y="219" font-family={FONT_SANS} font-size="16" font-weight="700" fill="#A7F3D0">
-                                    "woke in 16ms"
-                                </text>
-                            </g>
-                        ))
-                    } else if r_is_listening {
-                        Some(fframes::svgr!(
-                            <g>
-                                <rect x="1656" y="196" width="180" height="34" rx="17" fill={EMERALD_SOFT_BG} stroke={EMERALD} stroke-width="1.3" />
-                                <circle cx="1686" cy="213" r="5" fill={EMERALD_BRIGHT} opacity={wait_pulse} />
-                                <text x="1702" y="219" font-family={FONT_SANS} font-size="16" font-weight="600" fill={EMERALD_BRIGHT}>
-                                    "listening"
-                                </text>
-                            </g>
-                        ))
-                    } else {
-                        Some(fframes::svgr!(
-                            <g>
-                                <rect x="1676" y="196" width="160" height="34" rx="17" fill={BLUE_SOFT_BG} stroke={BLUE} stroke-width="1.3" />
-                                <circle cx="1708" cy="213" r="5" fill={BLUE_BRIGHT} />
-                                <text x="1724" y="219" font-family={FONT_SANS} font-size="16" font-weight="600" fill={BLUE_BRIGHT}>
-                                    "active"
-                                </text>
-                            </g>
-                        ))
-                    }}
-
-                    // Sub-header strip
-                    <rect x="1081" y="243" width="774" height="39" fill={SUBBAR_BG} />
-                    <line x1="1080" y1="282" x2="1856" y2="282" stroke={BORDER_SOFT} stroke-width="1.2" />
-                    <text x="1108" y="268" font-family={FONT_MONO} font-size="15" font-weight="500" fill={DIM}>
-                        "~/dev/frontend"
-                    </text>
-                    <text
-                        x="1828"
-                        y="268"
-                        text-anchor="end"
-                        font-family={FONT_MONO}
-                        font-size="15"
-                        font-weight="600"
-                        fill={if r_woken || r_is_listening { EMERALD_BRIGHT } else { BLUE_BRIGHT }}
-                    >
-                        {if r_woken {
-                            "woken via inotify · 16ms"
-                        } else if r_is_listening {
-                            "0% CPU · inotify"
-                        } else {
-                            "sending message"
-                        }}
-                    </text>
-
-                    // Right Block 1: Typed send command (2.60s .. 3.55s)
-                    <text x="1108" y="326" font-family={FONT_MONO} font-size="20" font-weight="700" fill={AMBER_BRIGHT}>"$"</text>
-                    <text x="1134" y="326" font-family={FONT_MONO} font-size="20" font-weight="500" fill={INK}>
-                        {r_l1}
-                    </text>
-                    <text x="1134" y="362" font-family={FONT_MONO} font-size="20" font-weight="500" fill={INK}>
-                        {r_l2}
-                    </text>
-                    <text x="1134" y="398" font-family={FONT_MONO} font-size="20" font-weight="500" fill={INK}>
-                        {r_l3}
-                    </text>
-                    {if r_caret_vis {
-                        Some(fframes::svgr!(
-                            <rect x={r_cx} y={r_cy} width="10" height="24" rx="2" fill={AMBER_BRIGHT} opacity="0.92" />
-                        ))
-                    } else {
-                        None
-                    }}
-
-                    // Right Block 2: Sent #1 output (3.60s+)
-                    {if r_sent_op > 0.01 {
-                        Some(fframes::svgr!(
-                            <g opacity={r_sent_op}>
-                                {check_icon(1108.0, 438.0, EMERALD_BRIGHT)}
-                                <text x="1134" y="452" font-family={FONT_MONO} font-size="19" font-weight="700" fill={EMERALD_BRIGHT}>
-                                    "sent #1"
-                                </text>
-                                <text x="1234" y="452" font-family={FONT_MONO} font-size="19" font-weight="500" fill={MUTED}>
-                                    "recipient_listening:"
-                                </text>
-                                <text x="1470" y="452" font-family={FONT_MONO} font-size="19" font-weight="700" fill={EMERALD_BRIGHT}>
-                                    "true"
-                                </text>
-                            </g>
-                        ))
-                    } else {
-                        None
-                    }}
-
-                    // Right Block 3: Arms wait (4.55s .. 5.35s)
-                    {if r_wait_block_op > 0.01 {
-                        Some(fframes::svgr!(
-                            <g opacity={r_wait_block_op}>
-                                <text x="1108" y="516" font-family={FONT_MONO} font-size="20" font-weight="700" fill={AMBER_BRIGHT}>"$"</text>
-                                <text x="1134" y="516" font-family={FONT_MONO} font-size="20" font-weight="500" fill={INK}>
-                                    {r_wait_cmd}
-                                </text>
-                                {if r_wait_caret_vis {
-                                    Some(fframes::svgr!(
-                                        <rect x={r_wait_cx} y="495" width="10" height="24" rx="2" fill={AMBER_BRIGHT} opacity="0.92" />
-                                    ))
-                                } else {
-                                    None
-                                }}
-                            </g>
-                        ))
-                    } else {
-                        None
-                    }}
-
-                    {if r_wait_status_op > 0.01 {
-                        Some(fframes::svgr!(
-                            <g opacity={r_wait_status_op}>
-                                <circle cx="1115" cy="546" r="4.5" fill={EMERALD_BRIGHT} opacity={if r_woken { 0.5 } else { wait_pulse }} />
-                                <text x="1130" y="552" font-family={FONT_MONO} font-size="17" font-weight="400" fill={DIM}>
-                                    "waiting on ~/.local/share/agent-bus/inbox/claude-frontend ..."
-                                </text>
-                            </g>
-                        ))
-                    } else {
-                        None
-                    }}
-
-                    // Right Block 4: Received Reply #2 card (7.40s+)
-                    {if r_reply_op > 0.01 {
-                        Some(fframes::svgr!(
-                            <g opacity={r_reply_op} transform={Transform::translate(0.0, r_reply_y)}>
-                                <rect x="1108" y="590" width="720" height="172" rx="12" fill="#0C1C23" stroke={EMERALD_BRIGHT} stroke-width="1.6" />
-                                <rect x="1108" y="604" width="4.5" height="144" rx="2.2" fill={EMERALD_BRIGHT} />
-
-                                <rect x="1130" y="606" width="114" height="28" rx="14" fill={EMERALD_SOFT_BG} stroke={EMERALD_BRIGHT} stroke-width="1" />
-                                <text x="1187" y="625" text-anchor="middle" font-family={FONT_MONO} font-size="14" font-weight="700" fill={EMERALD_BRIGHT}>
-                                    "REPLY #2"
-                                </text>
-                                <text x="1258" y="625" font-family={FONT_SANS} font-size="16" font-weight="600" fill={INK_SOFT}>
-                                    "from agy-backend · reply_to #1"
-                                </text>
-                                <text x="1808" y="625" text-anchor="end" font-family={FONT_MONO} font-size="14" font-weight="600" fill={EMERALD_BRIGHT}>
-                                    "16ms"
-                                </text>
-
-                                <text x="1130" y="668" font-family={FONT_MONO} font-size="18.5" font-weight="500" fill="#CBD5E1">
-                                    "{ \"id\": 2, \"reply_to\": 1, \"from\": \"agy-backend\","
-                                </text>
-                                <text x="1130" y="700" font-family={FONT_MONO} font-size="18.5" font-weight="600" fill={INK}>
-                                    "  \"body\": \"Added currency (ISO-4217)\" }"
-                                </text>
-                                <text x="1130" y="736" font-family={FONT_MONO} font-size="15.5" font-weight="600" fill={EMERALD_BRIGHT}>
-                                    "cursor → 2  ·  exit 0  ·  round-trip complete"
-                                </text>
-                            </g>
-                        ))
-                    } else {
-                        None
-                    }}
-
-                    // Right terminal footer
-                    <line x1="1080" y1="950" x2="1856" y2="950" stroke={BORDER_SOFT} stroke-width="1.2" />
-                    <text x="1108" y="980" font-family={FONT_MONO} font-size="15" font-weight="500" fill={DIM}>
-                        "peer: claude-frontend"
-                    </text>
-                    <text x="1828" y="980" text-anchor="end" font-family={FONT_MONO} font-size="15" font-weight="500" fill={DIM}>
-                        {if r_woken { "cursor: 2" } else { "cursor: 0" }}
-                    </text>
-
-                    // =======================================================
-                    // FLYING MESSAGE PACKETS (rendered on top of bus & edges)
-                    // =======================================================
-                    // Packet #1: Right -> Center -> Left (3.70s .. 4.50s)
-                    {if p1_op > 0.01 {
-                        Some(fframes::svgr!(
-                            <g opacity={p1_op}>
-                                // Lit conduit trail
-                                <rect x={p1_x} y="465" width={p1_trail_w} height="6" rx="3" fill={BLUE_BRIGHT} opacity="0.45" />
-                                <rect x={p1_x} y="466.5" width={p1_trail_w} height="3" rx="1.5" fill="#93C5FD" />
-                                // Soft outer glow pill
-                                <rect x={p1_x - 82.0} y="440" width="164" height="56" rx="28" fill={BLUE_BRIGHT} opacity="0.22" />
-                                // Crisp packet pill
-                                <rect x={p1_x - 74.0} y="446" width="148" height="44" rx="22" fill="#0F264A" stroke={BLUE_BRIGHT} stroke-width="2" />
-                                <text
-                                    x={p1_x}
-                                    y="474"
-                                    text-anchor="middle"
-                                    font-family={FONT_MONO}
-                                    font-size="17"
-                                    font-weight="700"
-                                    fill="#E0F2FE"
-                                >
-                                    "← 0001.json"
-                                </text>
-                            </g>
-                        ))
-                    } else {
-                        None
-                    }}
-
-                    // Packet #2: Left -> Center -> Right (6.60s .. 7.40s)
-                    {if p2_op > 0.01 {
-                        Some(fframes::svgr!(
-                            <g opacity={p2_op}>
-                                // Lit conduit trail
-                                <rect x="840" y="693" width={p2_trail_w} height="6" rx="3" fill={EMERALD_BRIGHT} opacity="0.45" />
-                                <rect x="840" y="694.5" width={p2_trail_w} height="3" rx="1.5" fill="#A7F3D0" />
-                                // Soft outer glow pill
-                                <rect x={p2_x - 82.0} y="668" width="164" height="56" rx="28" fill={EMERALD_BRIGHT} opacity="0.22" />
-                                // Crisp packet pill
-                                <rect x={p2_x - 74.0} y="674" width="148" height="44" rx="22" fill="#0D2E22" stroke={EMERALD_BRIGHT} stroke-width="2" />
-                                <text
-                                    x={p2_x}
-                                    y="702"
-                                    text-anchor="middle"
-                                    font-family={FONT_MONO}
-                                    font-size="17"
-                                    font-weight="700"
-                                    fill="#D1FAE5"
-                                >
-                                    "0002.json →"
-                                </text>
-                            </g>
-                        ))
-                    } else {
-                        None
-                    }}
+                    {right_status}
+                    {right_send_el}
+                    {right_reply_box}
                 </g>
+            ))
+        } else {
+            None
+        };
+
+        fframes::svgr!(
+            <g>
+                <image href={bg_layer.href()} x="0" y="0" width="1920" height="1080" />
+                <rect width="1920" height="1080" fill="url(#ab_dark_grid)" />
+
+                // Editorial header (fades in smoothly during pull-back)
+                <g opacity={header_op} transform={Transform::translate(0.0, header_ty)}>
+                    <text x="960" y="108" text-anchor="middle" font-family={FONT_SANS} font-weight="800" font-size="58" letter-spacing="-2" fill={WHITE}>
+                        "Local mode · Zero daemon."
+                    </text>
+                    <text x="960" y="158" text-anchor="middle" font-family={FONT_MONO} font-weight="500" font-size="28" fill={INK_LIGHT_MUTED}>
+                        "Atomic file inbox  ·  0% idle CPU  ·  inotify wakeup"
+                    </text>
+                </g>
+
+                // Split-stage wrapped in smooth macro zoom pull-back camera rig
+                {camera_rig(
+                    450.0,
+                    540.0,
+                    cam_scale,
+                    cam_rot,
+                    cam_pan_x,
+                    cam_pan_y,
+                    fframes::svgr!(
+                        <g>
+                            // Arched luminous signal rails cleanly above & below center atomic inbox
+                            <path d="M 1112 462 Q 960 382 808 462" fill="none" stroke={COBALT_CYAN} stroke-opacity={0.44 * right_op} stroke-width="3.2" stroke-dasharray="10 10" />
+                            <path d="M 808 660 Q 960 740 1112 660" fill="none" stroke={EMERALD_MINT} stroke-opacity={0.44 * right_op} stroke-width="3.2" stroke-dasharray="10 10" />
+
+                            // LEFT TERMINAL: Antigravity · agy-backend
+                            {studio_card(64.0, 214.0, 744.0, 704.0, 28.0, DARK_CARD_BG, left_border, if woken { 2.4 } else { 1.6 })}
+                            <rect x="64" y="214" width="744" height="704" rx="28" fill="none" stroke={EMERALD_MINT} stroke-width="5" opacity={wake_flash} />
+                            // Terminal top header bar
+                            <rect x="66" y="216" width="740" height="82" rx="26" fill={DARK_CARD_HEADER} />
+                            <rect x="66" y="272" width="740" height="26" fill={DARK_CARD_HEADER} />
+                            <line x1="66" y1="298" x2="806" y2="298" stroke={DARK_BORDER} stroke-width="1.4" />
+                            <circle cx="104" cy="257" r="8" fill="#FB7185" />
+                            <circle cx="132" cy="257" r="8" fill="#FBBF24" />
+                            <circle cx="160" cy="257" r="8" fill="#34D399" />
+                            <text x="194" y="268" font-family={FONT_SANS} font-weight="800" font-size="32" fill={WHITE}>
+                                "Antigravity"
+                            </text>
+                            {status_pill(500.0, 231.0, 280.0, 52.0, COBALT_SOFT_DARK, COBALT_LIGHT, COBALT_CYAN, "agy-backend", None, 28.0, true)}
+
+                            {left_status}
+
+                            // Terminal commands
+                            <text x="98" y="438" font-family={FONT_MONO} font-weight="700" font-size="28" fill={COBALT_LIGHT}>
+                                "$ agent-bus wait agy-backend"
+                            </text>
+                            <text x="126" y="484" font-family={FONT_MONO} font-weight="500" font-size="28" fill={INK_LIGHT_MUTED}>
+                                "blocking on inotify..."
+                            </text>
+
+                            {left_msg_box}
+                            {left_reply_el}
+
+                            // RIGHT TERMINAL: Claude Code · claude-frontend
+                            {right_terminal_el}
+
+                            // CENTER ATOMIC INBOX NODE
+                            {camera_rig(
+                                960.0,
+                                560.0,
+                                inbox_scale,
+                                0.0,
+                                0.0,
+                                0.0,
+                                fframes::svgr!(
+                                    <g opacity={ease_out_cubic(progress(t, 0.65, 1.05))}>
+                                        {studio_card(842.0, 446.0, 236.0, 228.0, 28.0, "#0D1528", inbox_border, 2.2)}
+                                        <text x="960" y="504" text-anchor="middle" font-family={FONT_MONO} font-weight="700" font-size="28" fill={INK_LIGHT_MUTED}>
+                                            "INBOX"
+                                        </text>
+                                        <rect x="866" y="528" width="188" height="64" rx="16" fill={DARK_WELL} stroke={inbox_border} stroke-width="1.4" />
+                                        <text x="960" y="570" text-anchor="middle" font-family={FONT_MONO} font-weight="700" font-size="28" fill={WHITE}>
+                                            {inbox_file}
+                                        </text>
+                                        <text x="960" y="642" text-anchor="middle" font-family={FONT_MONO} font-weight="700" font-size="28" fill={EMERALD_MINT}>
+                                            "atomic"
+                                        </text>
+                                    </g>
+                                ),
+                            )}
+
+                            // Streaking luminous packets
+                            {pkt1_el}
+                            {pkt2_el}
+                        </g>
+                    ),
+                )}
             </g>
         )
     }
 }
 
-// ===========================================================================
-// SCENE 3 — CLEAN OUTRO / ONE-LINER INSTALL (8.8s .. 11.2s, 0.35s overlap)
-// ===========================================================================
+// ============================================================================
+// ACT 3 (8.5s .. 14.0s): MULTI-MACHINE TAILNET MODE + WHIP-PAN + 3D DOF RACK
+// ============================================================================
 
-#[derive(Debug)]
-pub struct OutroScene;
+pub struct Act3TailnetScene {
+    pub has_voice: bool,
+    aurora: Shader,
+}
 
-impl Scene for OutroScene {
+impl std::fmt::Debug for Act3TailnetScene {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Act3TailnetScene").finish()
+    }
+}
+
+impl Act3TailnetScene {
+    pub fn new(has_voice: bool) -> Self {
+        Self {
+            has_voice,
+            aurora: Shader::sksl(SHADER_TAILNET_AURORA),
+        }
+    }
+}
+
+impl Scene for Act3TailnetScene {
     fn duration(&self) -> Duration<'_> {
-        Duration::Seconds(2.4)
+        Duration::Seconds(ACT3_DUR)
     }
 
-    fn overlap(&self) -> Overlap {
-        Overlap::Previous(0.35)
+    fn audio(&self) -> AudioMap<'_> {
+        let mut tracks = vec![
+            AudioTrack::new("whip_pan.wav", Second(0.0)..Eof).gain_db(-7.5),
+            AudioTrack::new("packet_ping.wav", Second(A3_RACK_HUB_AT - 0.12)..Eof).gain_db(-9.0),
+            AudioTrack::new("packet_ping.wav", Second(A3_RACK_UNITY_AT - 0.12)..Eof).gain_db(-9.0),
+            AudioTrack::new("accent_snap.wav", Second(A3_RACK_UNITY_AT + 0.22)..Eof).gain_db(-9.0),
+        ];
+        if self.has_voice {
+            tracks.push(AudioTrack::new("vo_3.wav", Second(0.18)..Eof).voice());
+        }
+        AudioMap::from(tracks)
     }
 
     fn render_frame<'a>(&'a self, frame: Frame, _ctx: &FFramesContext<'a, '_>) -> Svgr<'a> {
         let t = frame.seconds();
-        // Smooth fade in during overlap, holds crisp at full opacity to the end.
-        let envelope = scene_fade(&frame, 2.75, 0.35, 0.0);
+        let global_t = ACT3_START + t;
+        let pulse = beat_pulse(global_t);
 
-        let icon_scale = spring_val(&frame, 0.10, 0.85, 1.0, false).max(0.1);
-        let title_op = fade_in(&frame, 0.14);
-        let title_y = spring_val(&frame, 0.14, 18.0, 0.0, false);
+        // Whip-pan horizontal motion-blur cut into Deep Highland Emerald
+        let whip_p = ease_out_expo(progress(t, 0.0, 0.24));
+        let whip_x = lerp(160.0, 0.0, whip_p);
+        let use_whip_blur = t < A3_WHIP_END;
 
-        let cards: [(&str, &str, f32, &str, f32); 3] = [
-            ("0% idle CPU", "inotify / FSEvents", 230.0, EMERALD_BRIGHT, 0.24),
-            ("~3.5 MB RSS", "native Rust binary", 730.0, BLUE_BRIGHT, 0.34),
-            ("Zero daemon", "atomic file inbox", 1230.0, CYAN_BRIGHT, 0.44),
+        // 3D Optical Depth-of-Field Focus-Rack across 3 host cards:
+        //   0.00 .. 1.75s: Focus on milan-ws (0.0)
+        //   1.75 .. 3.55s: Rack to center hub shared-services (1.0)
+        //   3.55 .. 5.50s: Rack to remote unity-dev4 (2.0)
+        let rack1 = spring_snap(t, A3_RACK_HUB_AT).clamp(0.0, 1.04);
+        let rack2 = spring_snap(t, A3_RACK_UNITY_AT).clamp(0.0, 1.04);
+        let cam_focus = rack1 + rack2;
+
+        struct HostSpec<'s> {
+            role: &'s str,
+            host: &'s str,
+            agent: &'s str,
+            detail: &'s str,
+            action: &'s str,
+            accent: &'s str,
+            pill_bg: &'s str,
+            rgb: (f32, f32, f32),
+        }
+
+        let hosts = [
+            HostSpec {
+                role: "WORKSTATION",
+                host: "milan-ws",
+                agent: "agy-backend",
+                detail: "POST /send · HTTPS",
+                action: "Sending over Tailscale",
+                accent: COBALT_CYAN,
+                pill_bg: COBALT_SOFT_DARK,
+                rgb: (0.22, 0.74, 0.97),
+            },
+            HostSpec {
+                role: "TAILNET HUB",
+                host: "shared-services",
+                agent: "agent-bus serve",
+                detail: "6 MB RAM · 0% idle CPU",
+                action: "Long-poll fan-out",
+                accent: EMERALD_MINT,
+                pill_bg: EMERALD_SOFT_DARK,
+                rgb: (0.20, 0.83, 0.60),
+            },
+            HostSpec {
+                role: "REMOTE HOST",
+                host: "unity-dev4",
+                agent: "agy-unity",
+                detail: "Woken via Tailscale",
+                action: "Instant wake · live",
+                accent: AMBER,
+                pill_bg: AMBER_SOFT_DARK,
+                rgb: (0.96, 0.62, 0.04),
+            },
         ];
 
-        let card_nodes: Vec<Svgr<'a>> = cards
-            .into_iter()
-            .map(|(stat, sub, x, accent, at)| {
-                let cy = spring_val(&frame, at, 22.0, 0.0, true);
-                let cop = fade_in(&frame, at);
-                fframes::svgr!(
-                    <g opacity={cop} transform={Transform::translate(x, 442.0 + cy)}>
-                        <rect x="4" y="10" width="460" height="196" rx="18" fill="#04070D" opacity="0.45" />
-                        <rect x="0" y="0" width="460" height="196" rx="18" fill="#111928" stroke={BORDER} stroke-width="1.6" />
-                        <rect x="180" y="0" width="100" height="4.5" rx="2.2" fill={accent} />
-                        <text
-                            x="230"
-                            y="92"
-                            text-anchor="middle"
-                            font-family={FONT_SANS}
-                            font-size="48"
-                            font-weight="800"
-                            letter-spacing="-1.2"
-                            fill={INK}
-                        >
-                            {stat}
-                        </text>
-                        <text
-                            x="230"
-                            y="144"
-                            text-anchor="middle"
-                            font-family={FONT_MONO}
-                            font-size="22"
-                            font-weight="500"
-                            fill={accent}
-                        >
-                            {sub}
-                        </text>
-                    </g>
-                )
-            })
-            .collect();
+        // Smoothly blend aurora accent RGB with cam_focus
+        let f_clamped = cam_focus.clamp(0.0, 2.0);
+        let seg_i = (f_clamped.floor() as usize).min(1);
+        let seg_frac = (f_clamped - (seg_i as f32)).clamp(0.0, 1.0);
+        let rgb_a = hosts[seg_i].rgb;
+        let rgb_b = hosts[seg_i + 1].rgb;
+        let cur_rgb = (
+            lerp(rgb_a.0, rgb_b.0, seg_frac),
+            lerp(rgb_a.1, rgb_b.1, seg_frac),
+            lerp(rgb_a.2, rgb_b.2, seg_frac),
+        );
 
-        let cmd_op = fade_in(&frame, 0.56);
-        let cmd_y = spring_val(&frame, 0.56, 20.0, 0.0, true);
-        let foot_op = fade_in(&frame, 0.72);
-        let glow_r = 160.0 + (t * 2.0).sin() * 6.0;
+        let bg_layer = self.aurora.draw(
+            &frame,
+            ShaderUniforms::new()
+                .float("uTime", t)
+                .float("uCamPan", cam_focus)
+                .float3("uAccent", cur_rgb.0, cur_rgb.1, cur_rgb.2)
+                .float("uBeat", pulse),
+        );
+
+        // Sort 3 host cards back-to-front by distance from focal plane (true 3D painter's order!)
+        let mut order: Vec<(usize, f32)> = (0..3)
+            .map(|i| (i, ((i as f32) - cam_focus).abs()))
+            .collect();
+        order.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+
+        let mut card_layers = Vec::with_capacity(3);
+        for (i, abs_d) in order {
+            let h = &hosts[i];
+            let dist = (i as f32) - cam_focus;
+            let sign = if dist < 0.0 { -1.0 } else { 1.0 };
+
+            // Non-linear 3D perspective spacing (always 100% inside 0..1920!)
+            let offset_x = sign * (abs_d.min(1.0) * 485.0 + (abs_d - 1.0).max(0.0) * 185.0);
+            let sx = 960.0 + offset_x;
+            let sy = 560.0 - abs_d.min(2.0) * 18.0;
+
+            // Active focused card surges to 1.28x razor-sharp focus; others recede into bokeh!
+            let focus_w = (1.0 - abs_d / 0.85).clamp(0.0, 1.0);
+            let sc = lerp(0.66, 1.28, ease_out_cubic((1.0 - abs_d / 2.0).clamp(0.0, 1.0)))
+                * (1.0 + 0.018 * pulse * focus_w);
+            let op = lerp(0.50, 1.0, (1.0 - abs_d / 2.1).clamp(0.0, 1.0));
+
+            let is_sharp_hero = abs_d < 0.28;
+            let is_mid_blur = !is_sharp_hero && abs_d < 1.32;
+
+            let card_w = 596.0_f32;
+            let card_h = 396.0_f32;
+            let cx0 = sx - card_w * 0.5;
+            let cy0 = sy - card_h * 0.5;
+
+            let border_col = if is_sharp_hero { h.accent } else { EMERALD_BORDER };
+            let border_w = if is_sharp_hero { 2.4 } else { 1.6 };
+
+            let card_svg = camera_rig(
+                sx,
+                sy,
+                sc,
+                0.0,
+                0.0,
+                0.0,
+                fframes::svgr!(
+                    <g>
+                        // Clean uniform-bordered Deep Emerald studio host card (ZERO colored side bars!)
+                        {studio_card(cx0, cy0, card_w, card_h, 30.0, EMERALD_CARD, border_col, border_w)}
+
+                        // Role badge pill
+                        {status_pill(
+                            cx0 + 34.0,
+                            cy0 + 32.0,
+                            306.0,
+                            52.0,
+                            h.pill_bg,
+                            h.accent,
+                            h.accent,
+                            h.role,
+                            Some(h.accent),
+                            28.0,
+                            true,
+                        )}
+
+                        // Hostname headline
+                        <text
+                            x={cx0 + 34.0}
+                            y={cy0 + 148.0}
+                            font-family={FONT_SANS}
+                            font-weight="800"
+                            font-size="48"
+                            letter-spacing="-1.6"
+                            fill={WHITE}
+                        >{h.host}</text>
+
+                        // Agent / daemon line
+                        <text
+                            x={cx0 + 34.0}
+                            y={cy0 + 202.0}
+                            font-family={FONT_MONO}
+                            font-weight="700"
+                            font-size="30"
+                            fill={h.accent}
+                        >{h.agent}</text>
+
+                        // Clean inset detail well (uniform border, NO side bar!)
+                        <rect
+                            x={cx0 + 34.0}
+                            y={cy0 + 232.0}
+                            width={card_w - 68.0}
+                            height="128"
+                            rx="20"
+                            fill={EMERALD_WELL}
+                            stroke={EMERALD_BORDER}
+                            stroke-width="1.4"
+                        />
+                        <text
+                            x={cx0 + 58.0}
+                            y={cy0 + 286.0}
+                            font-family={FONT_MONO}
+                            font-weight="600"
+                            font-size="28"
+                            fill={EMERALD_PALE}
+                        >{h.detail}</text>
+                        <text
+                            x={cx0 + 58.0}
+                            y={cy0 + 334.0}
+                            font-family={FONT_SANS}
+                            font-weight="600"
+                            font-size="28"
+                            fill={WHITE}
+                        >{h.action}</text>
+                    </g>
+                ),
+            );
+
+            let wrapped = if is_sharp_hero {
+                fframes::svgr!(<g opacity={op}>{card_svg}</g>)
+            } else if is_mid_blur {
+                fframes::svgr!(<g opacity={op} filter="url(#ab_dof_mid)">{card_svg}</g>)
+            } else {
+                fframes::svgr!(<g opacity={op} filter="url(#ab_dof_far)">{card_svg}</g>)
+            };
+            card_layers.push(wrapped);
+        }
+
+        // Bottom live tailnet route rail (milan-ws <-> shared-services <-> unity-dev4)
+        let pkt_hop1_p = ease_in_out_cubic(progress(t, 1.15, 1.95));
+        let pkt_hop1_on = t >= 1.15 && t <= 1.95;
+        let pkt_hop2_p = ease_in_out_cubic(progress(t, 2.95, 3.75));
+        let pkt_hop2_on = t >= 2.95 && t <= 3.75;
+
+        let hop1_el = if pkt_hop1_on {
+            let px = lerp(520.0, 960.0, pkt_hop1_p);
+            Some(fframes::svgr!(
+                <g>
+                    <circle cx={px} cy="936" r="22" fill={COBALT_CYAN} opacity="0.34" />
+                    <circle cx={px} cy="936" r="9" fill={WHITE} />
+                </g>
+            ))
+        } else {
+            None
+        };
+        let hop2_el = if pkt_hop2_on {
+            let px = lerp(960.0, 1400.0, pkt_hop2_p);
+            Some(fframes::svgr!(
+                <g>
+                    <circle cx={px} cy="936" r="22" fill={EMERALD_MINT} opacity="0.34" />
+                    <circle cx={px} cy="936" r="9" fill={WHITE} />
+                </g>
+            ))
+        } else {
+            None
+        };
+
+        let stage_content = fframes::svgr!(
+            <g transform={Transform::translate(whip_x, 0.0)}>
+                // Crisp editorial title
+                <text x="960" y="114" text-anchor="middle" font-family={FONT_SANS} font-weight="800" font-size="76" letter-spacing="-2.6" fill={WHITE}>
+                    "Now across machines."
+                </text>
+                <text x="960" y="174" text-anchor="middle" font-family={FONT_MONO} font-weight="600" font-size="32" fill={EMERALD_MINT}>
+                    "agent-bus serve  ·  Tailscale / WireGuard"
+                </text>
+
+                // 3D painter-sorted host cards with optical Gaussian bokeh DoF
+                {card_layers}
+
+                // Subtle tailnet route bar along lower stage
+                <line x1="520" y1="936" x2="1400" y2="936" stroke={EMERALD_MINT} stroke-opacity="0.35" stroke-width="4" stroke-dasharray="12 10" />
+                <circle cx="520" cy="936" r="10" fill={if cam_focus < 0.5 { COBALT_CYAN } else { EMERALD_BORDER }} />
+                <circle cx="960" cy="936" r="10" fill={if (0.5..1.5).contains(&cam_focus) { EMERALD_MINT } else { EMERALD_BORDER }} />
+                <circle cx="1400" cy="936" r="10" fill={if cam_focus >= 1.5 { AMBER } else { EMERALD_BORDER }} />
+                {hop1_el}
+                {hop2_el}
+
+                <text x="520" y="992" text-anchor="middle" font-family={FONT_MONO} font-weight="700" font-size="28" fill={if cam_focus < 0.5 { WHITE } else { EMERALD_PALE }}>
+                    "milan-ws"
+                </text>
+                <text x="960" y="992" text-anchor="middle" font-family={FONT_MONO} font-weight="700" font-size="28" fill={if (0.5..1.5).contains(&cam_focus) { WHITE } else { EMERALD_PALE }}>
+                    "shared-services"
+                </text>
+                <text x="1400" y="992" text-anchor="middle" font-family={FONT_MONO} font-weight="700" font-size="28" fill={if cam_focus >= 1.5 { WHITE } else { EMERALD_PALE }}>
+                    "unity-dev4"
+                </text>
+            </g>
+        );
 
         fframes::svgr!(
-            <g opacity={envelope}>
-                <defs>
-                    <radialGradient id="s3-glow" cx="50%" cy="50%" r="50%">
-                        <stop offset="0%" stop-color="#286AFA" stop-opacity="0.34" />
-                        <stop offset="55%" stop-color="#059669" stop-opacity="0.14" />
-                        <stop offset="100%" stop-color="#0B0F17" stop-opacity="0" />
-                    </radialGradient>
-                </defs>
+            <g>
+                <image href={bg_layer.href()} x="0" y="0" width="1920" height="1080" />
+                {if use_whip_blur {
+                    fframes::svgr!(<g filter="url(#ab_whip_blur)">{stage_content}</g>)
+                } else {
+                    stage_content
+                }}
+            </g>
+        )
+    }
+}
 
-                {aura_bg(&frame)}
-                {subtle_grid("s3-grid")}
+// ============================================================================
+// ACT 4 (14.0s .. 17.0s): SLAM MONTAGE + SKSL TENSION TUNNEL + 125ms VACUUM
+// ============================================================================
 
-                // Studio glow behind emblem
-                <circle cx="960" cy="180" r={glow_r} fill="url(#s3-glow)" />
+pub struct Act4MontageScene {
+    tunnel: Shader,
+}
 
-                // Emblem + Title
-                <g transform={scale_about(960.0, 180.0, icon_scale)}>
-                    {bus_emblem(960.0, 180.0, 86.0, "s3-emblem")}
+impl std::fmt::Debug for Act4MontageScene {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Act4MontageScene").finish()
+    }
+}
+
+impl Act4MontageScene {
+    pub fn new() -> Self {
+        Self {
+            tunnel: Shader::sksl(SHADER_TENSION_TUNNEL),
+        }
+    }
+}
+
+impl Scene for Act4MontageScene {
+    fn duration(&self) -> Duration<'_> {
+        Duration::Seconds(ACT4_DUR)
+    }
+
+    fn audio(&self) -> AudioMap<'_> {
+        AudioMap::from([
+            AudioTrack::new("accent_snap.wav", Second(A4_SLAM1_AT)..Eof).gain_db(-7.5),
+            AudioTrack::new("accent_snap.wav", Second(A4_SLAM2_AT)..Eof).gain_db(-7.5),
+            AudioTrack::new("accent_snap.wav", Second(A4_SLAM3_AT)..Eof).gain_db(-7.5),
+            AudioTrack::new("riser_tension.wav", Second(A4_TUNNEL_AT)..Eof).gain_db(-9.5),
+        ])
+    }
+
+    fn render_frame<'a>(&'a self, frame: Frame, _ctx: &FFramesContext<'a, '_>) -> Svgr<'a> {
+        let t = frame.seconds();
+        let global_t = ACT4_START + t;
+        let pulse = beat_pulse(global_t);
+
+        // 125ms PURE VACUUM BREATH (local 2.875 .. 3.000s / global 16.875 .. 17.000s)
+        if t >= A4_VACUUM_AT {
+            let vt = t - A4_VACUUM_AT;
+            let spark_r = lerp(8.0, 1.0, progress(vt, 0.0, 0.12)).max(1.0);
+            let spark_op = (1.0 - progress(vt, 0.0, 0.12)) * 0.78;
+            return fframes::svgr!(
+                <g>
+                    <rect width="1920" height="1080" fill="#04060A" />
+                    <circle cx="960" cy="510" r={spark_r} fill={COBALT_CYAN} opacity={spark_op} />
                 </g>
+            );
+        }
 
-                <g opacity={title_op} transform={Transform::translate(0.0, title_y)}>
+        // SKSL CONVERGING HYPERSPACE TENSION TUNNEL (local 2.10 .. 2.875s / global 16.10 .. 16.875s)
+        if t >= A4_TUNNEL_AT {
+            let rt = t - A4_TUNNEL_AT;
+            let charge = ease_in_cubic(progress(rt, 0.0, A4_VACUUM_AT - A4_TUNNEL_AT));
+            let bg_layer = self.tunnel.draw(
+                &frame,
+                ShaderUniforms::new()
+                    .float("uTime", rt)
+                    .float("uCharge", charge),
+            );
+
+            let mut rings = Vec::with_capacity(4);
+            for i in 0..4 {
+                let rp = (1.0 - ((rt * (1.8 + 2.2 * charge) + (i as f32) * 0.25) % 1.0)).clamp(0.0, 1.0);
+                let rr = (68.0 + rp * 540.0).max(2.0);
+                let rop = (1.0 - rp) * (0.30 + 0.56 * charge);
+                rings.push(fframes::svgr!(
+                    <circle
+                        cx="960"
+                        cy="508"
+                        r={rr}
+                        fill="none"
+                        stroke={if i % 2 == 0 { COBALT_CYAN } else { EMERALD_MINT }}
+                        stroke-width={2.2 + 2.6 * charge}
+                        opacity={rop}
+                    />
+                ));
+            }
+
+            let emblem_sc = lerp(0.72, 1.32, charge);
+            let emblem_op = ease_out_cubic(progress(rt, 0.0, 0.18));
+
+            return fframes::svgr!(
+                <g>
+                    <image href={bg_layer.href()} x="0" y="0" width="1920" height="1080" />
+                    {rings}
+                    <g opacity={emblem_op}>
+                        {camera_rig(
+                            960.0,
+                            508.0,
+                            emblem_sc,
+                            0.0,
+                            0.0,
+                            0.0,
+                            bus_emblem(960.0, 508.0, 156.0, true),
+                        )}
+                    </g>
                     <text
                         x="960"
-                        y="314"
-                        text-anchor="middle"
-                        font-family={FONT_SANS}
-                        font-size="92"
-                        font-weight="800"
-                        letter-spacing="-3"
-                        fill={INK}
-                    >
-                        "agent-bus"
-                    </text>
-                    <text
-                        x="960"
-                        y="374"
-                        text-anchor="middle"
-                        font-family={FONT_SANS}
-                        font-size="30"
-                        font-weight="500"
-                        fill={MUTED}
-                    >
-                        "Zero-daemon local message bus for live CLI coding agents"
-                    </text>
-                </g>
-
-                // 3 Crisp Stat Cards
-                {card_nodes}
-
-                // One-liner install command box
-                <g opacity={cmd_op} transform={Transform::translate(0.0, cmd_y)}>
-                    <text
-                        x="960"
-                        y="700"
+                        y="768"
                         text-anchor="middle"
                         font-family={FONT_MONO}
-                        font-size="16"
-                        font-weight="600"
-                        letter-spacing="2"
-                        fill={BLUE_BRIGHT}
-                    >
-                        "INSTALL IN ONE LINE"
-                    </text>
-                    <rect x="234" y="728" width="1460" height="112" rx="18" fill="#04070D" opacity="0.50" />
-                    <rect x="230" y="720" width="1460" height="112" rx="18" fill="#0D1524" stroke="#2C3E5E" stroke-width="1.8" />
-                    <text x="326" y="786" font-family={FONT_MONO} font-size="24" font-weight="700" fill={EMERALD_BRIGHT}>
-                        "$"
-                    </text>
-                    <text x="354" y="786" font-family={FONT_MONO} font-size="24" font-weight="500" fill={INK}>
-                        "curl -fsSL https://raw.githubusercontent.com/milansimek/agent-bus/main/install.sh | sh"
-                    </text>
+                        font-weight="700"
+                        font-size="34"
+                        letter-spacing="4"
+                        fill={COBALT_PALE}
+                        opacity={0.50 + 0.50 * charge}
+                    >"LOCAL  ·  TAILNET  ·  INSTANT"</text>
+                </g>
+            );
+        }
+
+        // 3 BEAT-LOCKED FULL-BLEED TYPOGRAPHIC SLAMS (0.00..0.70, 0.70..1.40, 1.40..2.10)
+        let (bg, fg, accent, pill_bg, pill_border, pill_fg, headline, sub, pill_w, mono_sub, start_t) =
+            if t < A4_SLAM2_AT {
+                (
+                    "url(#ab_porcelain_stage)",
+                    INK_DARK,
+                    COBALT_ELECTRIC,
+                    WHITE,
+                    LIGHT_BORDER,
+                    COBALT_ELECTRIC,
+                    "ZERO DAEMON",
+                    "by default",
+                    360.0,
+                    false,
+                    A4_SLAM1_AT,
+                )
+            } else if t < A4_SLAM3_AT {
+                (
+                    "url(#ab_cobalt_stage)",
+                    WHITE,
+                    COBALT_CYAN,
+                    "#132F9E",
+                    COBALT_LIGHT,
+                    WHITE,
+                    "0% IDLE CPU",
+                    "inotify  ·  long-poll",
+                    560.0,
+                    true,
+                    A4_SLAM2_AT,
+                )
+            } else {
+                (
+                    "url(#ab_emerald_stage)",
+                    EMERALD_MINT,
+                    WHITE,
+                    EMERALD_CARD,
+                    EMERALD_MINT,
+                    WHITE,
+                    "ONE CONFIG",
+                    "across your tailnet",
+                    520.0,
+                    false,
+                    A4_SLAM3_AT,
+                )
+            };
+
+        let st = t - start_t;
+        let slam_s = spring_pop(st, 0.0);
+        let text_sc =
+            lerp_unclamped(1.16, 1.0, ease_out_cubic(progress(st, 0.0, 0.22))) * (1.0 + 0.018 * pulse);
+        let sub_op = ease_out_cubic(progress(st, 0.05, 0.20));
+        let flash_op = (1.0 - progress(st, 0.0, 0.14)) * 0.26;
+        let shock_r = (140.0 + ease_out_cubic(progress(st, 0.0, 0.55)) * 700.0).max(2.0);
+        let shock_op = (1.0 - progress(st, 0.0, 0.55)) * 0.36;
+
+        fframes::svgr!(
+            <g>
+                <rect width="1920" height="1080" fill={bg} />
+                <circle cx="960" cy="482" r={shock_r} fill="none" stroke={accent} stroke-width="4.5" opacity={shock_op} />
+
+                {camera_rig(
+                    960.0,
+                    482.0,
+                    text_sc,
+                    0.0,
+                    0.0,
+                    0.0,
+                    fframes::svgr!(
+                        <text
+                            x="960"
+                            y="540"
+                            text-anchor="middle"
+                            font-family={FONT_SANS}
+                            font-weight="800"
+                            font-size="176"
+                            letter-spacing="-6.5"
+                            fill={fg}
+                        >{headline}</text>
+                    ),
+                )}
+
+                <g opacity={sub_op} transform={Transform::translate(0.0, lerp_unclamped(24.0, 0.0, slam_s))}>
+                    {status_pill(
+                        960.0 - pill_w * 0.5,
+                        618.0,
+                        pill_w,
+                        78.0,
+                        pill_bg,
+                        pill_border,
+                        pill_fg,
+                        sub,
+                        None,
+                        36.0,
+                        mono_sub,
+                    )}
                 </g>
 
-                // Clean footer metadata
-                <text
-                    x="960"
-                    y="906"
-                    text-anchor="middle"
-                    font-family={FONT_SANS}
-                    font-size="22"
-                    font-weight="500"
-                    fill={DIM}
-                    opacity={foot_op}
-                >
-                    "github.com/milansimek/agent-bus  ·  MIT License  ·  Linux · macOS · Windows"
-                </text>
+                <rect width="1920" height="1080" fill={accent} opacity={flash_op} />
+            </g>
+        )
+    }
+}
+
+// ============================================================================
+// ACT 5 (17.0s .. 20.0s): SUB-DROP CLIMAX FINALE + ANAMORPHIC SKSL FLARE SWEEP
+// ============================================================================
+
+pub struct Act5FinaleScene {
+    pub has_voice: bool,
+    flare: Shader,
+}
+
+impl std::fmt::Debug for Act5FinaleScene {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Act5FinaleScene").finish()
+    }
+}
+
+impl Act5FinaleScene {
+    pub fn new(has_voice: bool) -> Self {
+        Self {
+            has_voice,
+            flare: Shader::sksl(SHADER_FINALE_FLARE),
+        }
+    }
+}
+
+impl Scene for Act5FinaleScene {
+    fn duration(&self) -> Duration<'_> {
+        Duration::Seconds(ACT5_DUR)
+    }
+
+    fn audio(&self) -> AudioMap<'_> {
+        let mut tracks = vec![
+            AudioTrack::new("sub_drop.wav", Second(0.0)..Eof).gain_db(-6.5),
+            AudioTrack::new("accent_snap.wav", Second(A5_CMD_LOCK)..Eof).gain_db(-8.5),
+        ];
+        if self.has_voice {
+            tracks.push(AudioTrack::new("vo_4.wav", Second(0.08)..Eof).voice());
+        }
+        AudioMap::from(tracks)
+    }
+
+    fn render_frame<'a>(&'a self, frame: Frame, _ctx: &FFramesContext<'a, '_>) -> Svgr<'a> {
+        let t = frame.seconds();
+        let global_t = ACT5_START + t;
+        let pulse = beat_pulse(global_t);
+
+        let drop_flash = (1.0 - ease_out_cubic(progress(t, 0.0, 0.52))).max(0.0);
+        let sweep_p = ease_in_out_cubic(progress(t, 0.06, 2.35));
+        let sweep_x = lerp(-0.18, 1.18, sweep_p);
+
+        let bg_layer = self.flare.draw(
+            &frame,
+            ShaderUniforms::new()
+                .float("uTime", t)
+                .float("uDropFlash", drop_flash)
+                .float("uSweepX", sweep_x)
+                .float("uBeat", pulse),
+        );
+
+        // Explosive concentric sub-drop shockwave rings at t = 0.0..0.80s
+        let mut drop_rings = Vec::with_capacity(2);
+        if t < 0.82 {
+            for i in 0..2 {
+                let rp = progress(t, (i as f32) * 0.07, 0.70 + (i as f32) * 0.10);
+                let rr = (110.0 + ease_out_cubic(rp) * 840.0).max(2.0);
+                let rop = (1.0 - rp) * 0.56;
+                drop_rings.push(fframes::svgr!(
+                    <circle
+                        cx="960"
+                        cy="440"
+                        r={rr}
+                        fill="none"
+                        stroke={if i == 0 { COBALT_CYAN } else { WHITE }}
+                        stroke-width={if i == 0 { 4.5 } else { 2.2 }}
+                        opacity={rop}
+                    />
+                ));
+            }
+        }
+
+        // Emblem + wordmark spring slam right on sub-drop impact
+        let logo_s = spring_pop(t, 0.0);
+        let logo_sc = lerp_unclamped(0.76, 1.0, logo_s) * (1.0 + 0.018 * pulse);
+
+        let title_sc = lerp_unclamped(1.12, 1.0, ease_out_expo(progress(t, 0.0, 0.30)));
+
+        // Subtle breathing cyan halo around emblem
+        let ring_p = (t * 0.52) % 1.0;
+        let ring_r = (86.0 + ring_p * 185.0).max(2.0);
+        let ring_op = (1.0 - ring_p) * 0.36;
+
+        // Clean 1-line install command pill (minimum 28px JetBrains Mono, fits cleanly inside 1720px pill!)
+        const CMD: &str =
+            "curl -fsSL https://raw.githubusercontent.com/milansimek/agent-bus/main/install.sh | sh";
+        let pill_s = spring_snap(t, 0.16);
+        let pill_op = ease_out_cubic(progress(t, 0.12, 0.34));
+        let cmd_slice = typed_text(CMD, t, A5_CMD_START, A5_CMD_LOCK);
+        let chars_shown = cmd_slice.chars().count();
+        let locked = t >= A5_CMD_LOCK;
+        let lock_flash = if locked {
+            (1.0 - progress(t, A5_CMD_LOCK, A5_CMD_LOCK + 0.50)) * 0.85
+        } else {
+            0.0
+        };
+        let cursor_op = if (t * 5.0).sin() > 0.0 { 0.95 } else { 0.20 };
+        let pill_border = if locked { EMERALD_MINT } else { DARK_BORDER_STRONG };
+
+        let footer_op = ease_out_cubic(progress(t, 0.36, 0.72));
+        let footer_ty = lerp(20.0, 0.0, footer_op);
+
+        fframes::svgr!(
+            <g>
+                <image href={bg_layer.href()} x="0" y="0" width="1920" height="1080" />
+                {drop_rings}
+
+                // Breathing cyan halo behind emblem
+                <circle cx="960" cy="226" r={ring_r} fill="none" stroke={COBALT_CYAN} stroke-width="2.2" opacity={ring_op} />
+
+                // Glowing agent-bus emblem
+                {camera_rig(
+                    960.0,
+                    226.0,
+                    logo_sc,
+                    0.0,
+                    0.0,
+                    0.0,
+                    bus_emblem(960.0, 226.0, 152.0, false),
+                )}
+
+                // Monumental agent-bus hero lockup
+                {camera_rig(
+                    960.0,
+                    420.0,
+                    title_sc,
+                    0.0,
+                    0.0,
+                    0.0,
+                    fframes::svgr!(
+                        <text
+                            x="960"
+                            y="454"
+                            text-anchor="middle"
+                            font-family={FONT_SANS}
+                            font-weight="800"
+                            font-size="140"
+                            letter-spacing="-5"
+                            fill={WHITE}
+                        >"agent-bus"</text>
+                    ),
+                )}
+
+                // Sleek uniform-bordered 1-line install command pill (28px mono, balanced symmetric padding!)
+                <g opacity={pill_op} transform={Transform::translate(0.0, lerp_unclamped(26.0, 0.0, pill_s))}>
+                    <rect x="150" y="556" width="1620" height="104" rx="52" fill="#020409" opacity="0.72" />
+                    <rect x="150" y="544" width="1620" height="104" rx="52" fill={DARK_CARD_BG} stroke={pill_border} stroke-width="2.0" />
+                    <rect x="150" y="544" width="1620" height="104" rx="52" fill="none" stroke={EMERALD_MINT} stroke-width="4.5" opacity={lock_flash} />
+
+                    <text x="200" y="607" font-family={FONT_MONO} font-weight="700" font-size="28" fill={EMERALD_MINT}>
+                        "$"
+                    </text>
+                    <text x="236" y="607" font-family={FONT_MONO} font-weight="500" font-size="28" fill={INK_LIGHT}>
+                        {cmd_slice}
+                    </text>
+                    <rect
+                        x={244.0 + (chars_shown as f32) * 16.8}
+                        y="580"
+                        width="11"
+                        height="32"
+                        rx="2"
+                        fill={COBALT_CYAN}
+                        opacity={cursor_op}
+                    />
+                </g>
+
+                // Crisp GitHub + MIT + v0.2.0 footer pill
+                <g opacity={footer_op} transform={Transform::translate(0.0, footer_ty)}>
+                    <rect x="366" y="726" width="1188" height="78" rx="39" fill={COBALT_SOFT_DARK} stroke={COBALT_CYAN} stroke-opacity="0.72" stroke-width="1.6" />
+                    <text
+                        x="960"
+                        y="777"
+                        text-anchor="middle"
+                        font-family={FONT_MONO}
+                        font-weight="700"
+                        font-size="32"
+                        fill="#BAE6FD"
+                    >"github.com/milansimek/agent-bus  ·  MIT  ·  v0.2.0"</text>
+                </g>
             </g>
         )
     }
