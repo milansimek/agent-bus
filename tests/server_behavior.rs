@@ -692,3 +692,102 @@ fn remote_hook_session_start_and_end_use_configured_server() {
         "expected agy peer to remain registered"
     );
 }
+
+#[test]
+fn remote_hook_session_start_reuses_existing_peer_across_compact_and_cleans_all_on_end() {
+    let srv = TestServer::start("hooks-compact", None);
+
+    let (set_out, _) = TestServer::run_json_cmd(
+        &mut srv.client_cmd(),
+        &["config", "set", "--server", &srv.url, "--json"],
+    );
+    assert!(set_out.status.success());
+
+    let run_claude_hook = |action: &str, payload: &[u8]| {
+        let mut child = srv
+            .client_cmd()
+            .args(["hook", action, "--harness", "claude"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn remote claude hook");
+        child.stdin.take().unwrap().write_all(payload).unwrap();
+        child.wait_with_output().unwrap()
+    };
+
+    // 1) Initial startup registers claude-game-2a58 at cursor 0.
+    let start_out = run_claude_hook(
+        "session-start",
+        br#"{"session_id":"2a58-remote-1","cwd":"/tmp/game","source":"startup"}"#,
+    );
+    assert!(start_out.status.success());
+    assert!(
+        String::from_utf8_lossy(&start_out.stdout)
+            .contains("Registered on agent-bus as claude-game-2a58 (cursor 0).")
+    );
+
+    // 2) Send and read one message to advance cursor to 1.
+    let (send_out, _) = TestServer::run_json_cmd(
+        &mut srv.client_cmd(),
+        &[
+            "send",
+            "claude-game-2a58",
+            "hello before compact",
+            "--from",
+            "agy-ws",
+            "--json",
+        ],
+    );
+    assert!(send_out.status.success());
+    let (read_out, read_json) = TestServer::run_json_cmd(
+        &mut srv.client_cmd(),
+        &["read", "claude-game-2a58", "--json"],
+    );
+    assert!(read_out.status.success());
+    assert_eq!(read_json["cursor"], 1);
+
+    // 3) Compaction from a different cwd keeps the single existing peer and cursor 1.
+    let compact_out = run_claude_hook(
+        "session-start",
+        br#"{"session_id":"2a58-remote-1","cwd":"/tmp/other-dir","source":"compact"}"#,
+    );
+    assert!(compact_out.status.success());
+    let compact_stdout = String::from_utf8_lossy(&compact_out.stdout);
+    assert!(
+        compact_stdout.contains("Registered on agent-bus as claude-game-2a58 (cursor 1)."),
+        "expected existing peer and cursor 1 on remote compact, got: {compact_stdout}"
+    );
+
+    let (_, list_json) =
+        TestServer::run_json_cmd(&mut srv.client_cmd(), &["list", "--all", "--json"]);
+    let peers = list_json["peers"].as_array().unwrap();
+    assert_eq!(peers.len(), 1);
+    assert_eq!(peers[0]["name"], "claude-game-2a58");
+    assert_eq!(peers[0]["cursor"], 1);
+
+    // 4) Legacy duplicate sharing session_id is also removed by session-end.
+    let (dup_out, _) = TestServer::run_json_cmd(
+        &mut srv.client_cmd(),
+        &[
+            "register",
+            "claude-old-dup-2a58",
+            "--kind",
+            "claude",
+            "--session-id",
+            "2a58-remote-1",
+            "--json",
+        ],
+    );
+    assert!(dup_out.status.success());
+
+    let end_out = run_claude_hook(
+        "session-end",
+        br#"{"session_id":"2a58-remote-1","cwd":"/tmp/other-dir"}"#,
+    );
+    assert!(end_out.status.success());
+
+    let (_, after_end) =
+        TestServer::run_json_cmd(&mut srv.client_cmd(), &["list", "--all", "--json"]);
+    assert_eq!(after_end["peers"].as_array().unwrap().len(), 0);
+}

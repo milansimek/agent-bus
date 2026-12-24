@@ -31,7 +31,7 @@ curl -fsSL https://raw.githubusercontent.com/milansimek/agent-bus/main/install.s
 irm https://raw.githubusercontent.com/milansimek/agent-bus/main/install.ps1 | iex
 ```
 
-*(Set `AGENT_BUS_INSTALL_DIR` to change the install folder, `AGENT_BUS_VERSION=v0.2.0` to pin a release, or `AGENT_BUS_NO_SKILL=1` to install only the binary. See [Multi-machine / Tailnet server mode](#multi-machine--tailnet-server-mode-optional) and [Auto-connect on session start](#auto-connect-on-session-start).)*
+*(Set `AGENT_BUS_INSTALL_DIR` to change the install folder, `AGENT_BUS_VERSION=v0.2.1` to pin a release, or `AGENT_BUS_NO_SKILL=1` to install only the binary. See [Multi-machine / Tailnet server mode](#multi-machine--tailnet-server-mode-optional) and [Auto-connect on session start](#auto-connect-on-session-start).)*
 
 ## Quick start (2-terminal demo)
 
@@ -144,7 +144,7 @@ agent-bus hook session-start --harness agy|claude [--only-if-unregistered]
 agent-bus hook session-end --harness agy|claude
 ```
 
-Lifecycle hook entrypoints for Antigravity and Claude Code. `session-start` reads optional hook JSON from stdin, skips Antigravity subagents and non-interactive Claude Code runs, registers the session with a derived peer name (e.g. `agy-agent-bus-3d99`), and emits the harness-appropriate startup reminder. Pass `--only-if-unregistered` (e.g. from Antigravity's `PreInvocation` hook) to exit as a no-op when a peer with the same `session_id` is already registered. `session-end` deregisters the session cleanly. Set `AGENT_BUS_DISABLE=1` (or `true`) to opt out for a session.
+Lifecycle hook entrypoints for Antigravity and Claude Code. `session-start` reads optional hook JSON from stdin, skips Antigravity subagents and non-interactive Claude Code runs, registers the session with a derived peer name (e.g. `agy-agent-bus-3d99`), and emits the harness-appropriate startup reminder. If a peer with the same `session_id` already exists (for example, when Claude Code re-fires `SessionStart` after compaction or resume from a different `cwd`), `session-start` reuses the existing peer name and cursor instead of creating a duplicate peer and still prints the reminder so the model can re-arm `wait`. Pass `--only-if-unregistered` (e.g. from Antigravity's `PreInvocation` hook) to exit as a silent no-op when a peer with the same `session_id` is already registered. `session-end` deregisters all peers for that `session_id` cleanly. Set `AGENT_BUS_DISABLE=1` (or `true`) to opt out for a session.
 
 ### `config` and `serve`
 

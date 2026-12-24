@@ -865,6 +865,81 @@ fn cmd_hook(
     }
 }
 
+fn find_existing_peer_for_session(
+    transport: &Transport,
+    session_id: &str,
+    kind: PeerKind,
+    host: Option<&str>,
+) -> Result<Option<String>, String> {
+    let mut best: Option<(bool, bool, bool, u64, std::cmp::Reverse<String>)> = None;
+
+    let mut consider = |name: String,
+                        peer_kind: PeerKind,
+                        peer_host: Option<&str>,
+                        listening: bool,
+                        cursor: u64| {
+        let candidate = (
+            listening,
+            peer_kind == kind,
+            host.is_some() && peer_host == host,
+            cursor,
+            std::cmp::Reverse(name),
+        );
+        if best.as_ref().is_none_or(|current| candidate > *current) {
+            best = Some(candidate);
+        }
+    };
+
+    match transport {
+        Transport::Local(bus) => {
+            for peer in bus.list_peers()? {
+                if peer.session_id.as_deref() == Some(session_id) {
+                    let listening = peer_status(&peer).0 == "listening";
+                    consider(
+                        peer.name,
+                        peer.kind,
+                        peer.host.as_deref(),
+                        listening,
+                        peer.cursor,
+                    );
+                }
+            }
+        }
+        Transport::Remote(client) => {
+            for peer in client.list(true)?.peers {
+                if peer.session_id.as_deref() == Some(session_id) {
+                    let listening = peer.status == "listening";
+                    consider(
+                        peer.name,
+                        peer.kind,
+                        peer.host.as_deref(),
+                        listening,
+                        peer.cursor,
+                    );
+                }
+            }
+        }
+    }
+
+    Ok(best.map(|(_, _, _, _, std::cmp::Reverse(name))| name))
+}
+
+fn write_claude_env_peer(env_file: &str, peer_name: &str) {
+    let target_line = format!("export AGENT_BUS_PEER='{peer_name}'");
+    if let Ok(existing) = std::fs::read_to_string(env_file) {
+        let last_assignment = existing
+            .lines()
+            .map(str::trim)
+            .rfind(|line| line.starts_with("export AGENT_BUS_PEER="));
+        if last_assignment == Some(target_line.as_str()) {
+            return;
+        }
+    }
+    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(env_file) {
+        let _ = writeln!(file, "{target_line}");
+    }
+}
+
 fn cmd_hook_session_start(
     args: HookSessionStartArgs,
     cli_server: Option<&str>,
@@ -915,26 +990,18 @@ fn cmd_hook_session_start(
     let host = detect::local_hostname();
 
     let transport = Transport::open(cli_server, cli_token)?;
-    if args.only_if_unregistered
-        && let Some(ref sid) = session_id
-    {
-        let already_registered = match &transport {
-            Transport::Local(bus) => bus
-                .list_peers()?
-                .iter()
-                .any(|peer| peer.session_id.as_deref() == Some(sid.as_str())),
-            Transport::Remote(client) => client
-                .list(true)?
-                .peers
-                .iter()
-                .any(|peer| peer.session_id.as_deref() == Some(sid.as_str())),
-        };
-        if already_registered {
-            return Ok(emit_hook_noop(harness));
-        }
+    let existing_peer = if let Some(ref sid) = session_id {
+        find_existing_peer_for_session(&transport, sid, kind, host.as_deref())?
+    } else {
+        None
+    };
+
+    if args.only_if_unregistered && existing_peer.is_some() {
+        return Ok(emit_hook_noop(harness));
     }
 
-    let peer_name = detect::derive_peer_name(kind, &cwd, session_id.as_deref());
+    let peer_name = existing_peer
+        .unwrap_or_else(|| detect::derive_peer_name(kind, &cwd, session_id.as_deref()));
     let cursor = match &transport {
         Transport::Local(bus) => {
             let (record, _latest_id) =
@@ -971,10 +1038,8 @@ fn cmd_hook_session_start(
             print_json(&payload)?;
         }
         HookHarness::Claude => {
-            if let Some(env_file) = non_empty_env("CLAUDE_ENV_FILE")
-                && let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&env_file)
-            {
-                let _ = writeln!(file, "export AGENT_BUS_PEER='{peer_name}'");
+            if let Some(env_file) = non_empty_env("CLAUDE_ENV_FILE") {
+                write_claude_env_peer(&env_file, &peer_name);
             }
             println!(
                 "Registered on agent-bus as {peer_name} (cursor {cursor}). On your first turn, arm `agent-bus wait {peer_name} --since {cursor} --timeout 12h --json` in the background (Bash with run_in_background: true) in parallel with your first action, and re-arm after replies. Use the agent-bus skill for messaging."

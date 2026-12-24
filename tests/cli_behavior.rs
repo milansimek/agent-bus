@@ -205,6 +205,9 @@ fn concurrent_sends_produce_strictly_monotonic_unique_ids() {
         handles.push(thread::spawn(move || {
             let out = Command::new(env!("CARGO_BIN_EXE_agent-bus"))
                 .env("AGENT_BUS_DIR", &dir)
+                .env("AGENT_BUS_CONFIG", dir.join("config.json"))
+                .env_remove("AGENT_BUS_SERVER")
+                .env_remove("AGENT_BUS_TOKEN")
                 .args([
                     "send",
                     "sink",
@@ -1221,4 +1224,136 @@ fn hook_skips_subagents_fail_closed_for_agy_and_claude() {
     let peers = list_final["peers"].as_array().unwrap();
     let names: Vec<&str> = peers.iter().map(|p| p["name"].as_str().unwrap()).collect();
     assert_eq!(names, vec!["agy-my-app-top1", "claude-my-app-ccpa"]);
+}
+
+#[test]
+fn hook_session_start_reuses_existing_peer_across_compact_and_cwd_change() {
+    let bus = TempBusDir::new("hook-claude-compact");
+    let env_file = bus.path().join("claude.env");
+
+    // 1) Initial startup in /tmp/game registers claude-game-2a58 at cursor 0.
+    let mut cmd_start = bus.cmd();
+    cmd_start
+        .env("CLAUDE_ENV_FILE", &env_file)
+        .args(["hook", "session-start", "--harness", "claude"]);
+    let out_start = run_with_stdin(
+        &mut cmd_start,
+        br#"{"session_id":"2a58-abcd-9999","cwd":"/tmp/game","source":"startup"}"#,
+    );
+    assert!(
+        out_start.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out_start.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&out_start.stdout)
+            .contains("Registered on agent-bus as claude-game-2a58 (cursor 0).")
+    );
+    assert_eq!(
+        fs::read_to_string(&env_file).unwrap(),
+        "export AGENT_BUS_PEER='claude-game-2a58'\n"
+    );
+
+    // 2) Receive and read two messages so cursor advances to 2.
+    let (s1, _) = bus.run_json(&["send", "claude-game-2a58", "msg 1", "--from", "agy", "--json"]);
+    let (s2, _) = bus.run_json(&["send", "claude-game-2a58", "msg 2", "--from", "agy", "--json"]);
+    assert!(s1.status.success() && s2.status.success());
+    let (read_out, read_json) = bus.run_json(&["read", "claude-game-2a58", "--json"]);
+    assert!(read_out.status.success());
+    assert_eq!(read_json["cursor"], 2);
+
+    // 3) Context compaction from a different cwd reuses claude-game-2a58, keeps cursor 2,
+    //    prints the reminder with the existing name+cursor, and avoids duplicating CLAUDE_ENV_FILE.
+    let mut cmd_compact = bus.cmd();
+    cmd_compact
+        .env("CLAUDE_ENV_FILE", &env_file)
+        .args(["hook", "session-start", "--harness", "claude"]);
+    let out_compact = run_with_stdin(
+        &mut cmd_compact,
+        br#"{"session_id":"2a58-abcd-9999","cwd":"/tmp/work","source":"compact"}"#,
+    );
+    assert!(out_compact.status.success());
+    let compact_stdout = String::from_utf8_lossy(&out_compact.stdout);
+    assert!(
+        compact_stdout.contains("Registered on agent-bus as claude-game-2a58 (cursor 2)."),
+        "expected existing peer and cursor 2 on compact, got: {compact_stdout}"
+    );
+    assert!(
+        compact_stdout.contains("agent-bus wait claude-game-2a58 --since 2"),
+        "expected wait reminder with existing peer and cursor 2, got: {compact_stdout}"
+    );
+    assert_eq!(
+        fs::read_to_string(&env_file).unwrap(),
+        "export AGENT_BUS_PEER='claude-game-2a58'\n"
+    );
+
+    let (_, list_after_compact) = bus.run_json(&["list", "--all", "--json"]);
+    let peers = list_after_compact["peers"].as_array().unwrap();
+    assert_eq!(peers.len(), 1);
+    assert_eq!(peers[0]["name"], "claude-game-2a58");
+    assert_eq!(peers[0]["cursor"], 2);
+
+    // 4) Resume from another cwd with a fresh CLAUDE_ENV_FILE still keeps the same single peer
+    //    and writes the existing name to the fresh env file.
+    let fresh_env_file = bus.path().join("claude-resume.env");
+    let mut cmd_resume = bus.cmd();
+    cmd_resume
+        .env("CLAUDE_ENV_FILE", &fresh_env_file)
+        .args(["hook", "session-start", "--harness", "claude"]);
+    let out_resume = run_with_stdin(
+        &mut cmd_resume,
+        br#"{"session_id":"2a58-abcd-9999","cwd":"/tmp/films","source":"resume"}"#,
+    );
+    assert!(out_resume.status.success());
+    assert!(
+        String::from_utf8_lossy(&out_resume.stdout)
+            .contains("Registered on agent-bus as claude-game-2a58 (cursor 2).")
+    );
+    assert_eq!(
+        fs::read_to_string(&fresh_env_file).unwrap(),
+        "export AGENT_BUS_PEER='claude-game-2a58'\n"
+    );
+
+    let (_, list_after_resume) = bus.run_json(&["list", "--all", "--json"]);
+    assert_eq!(list_after_resume["peers"].as_array().unwrap().len(), 1);
+
+    // 5) If a pre-existing legacy duplicate peer shares session_id (at cursor 0), session-start
+    //    prefers the higher-cursor peer and session-end removes ALL peers for that session_id.
+    let (dup_out, _) = bus.run_json(&[
+        "register",
+        "claude-aaa-legacy-2a58",
+        "--kind",
+        "claude",
+        "--session-id",
+        "2a58-abcd-9999",
+        "--json",
+    ]);
+    assert!(dup_out.status.success());
+
+    let mut cmd_prefer = bus.cmd();
+    cmd_prefer.args(["hook", "session-start", "--harness", "claude"]);
+    let out_prefer = run_with_stdin(
+        &mut cmd_prefer,
+        br#"{"session_id":"2a58-abcd-9999","cwd":"/tmp/world","source":"compact"}"#,
+    );
+    assert!(out_prefer.status.success());
+    assert!(
+        String::from_utf8_lossy(&out_prefer.stdout)
+            .contains("Registered on agent-bus as claude-game-2a58 (cursor 2).")
+    );
+
+    let mut cmd_end = bus.cmd();
+    cmd_end.args(["hook", "session-end", "--harness", "claude"]);
+    let out_end = run_with_stdin(
+        &mut cmd_end,
+        br#"{"session_id":"2a58-abcd-9999","cwd":"/tmp/world"}"#,
+    );
+    assert!(out_end.status.success());
+
+    let (_, list_after_end) = bus.run_json(&["list", "--all", "--json"]);
+    assert_eq!(
+        list_after_end["peers"].as_array().unwrap().len(),
+        0,
+        "session-end must remove all peers sharing session_id"
+    );
 }
