@@ -925,18 +925,59 @@ fn find_existing_peer_for_session(
 }
 
 fn write_claude_env_peer(env_file: &str, peer_name: &str) {
+    let dest = std::path::Path::new(env_file);
     let target_line = format!("export AGENT_BUS_PEER='{peer_name}'");
-    if let Ok(existing) = std::fs::read_to_string(env_file) {
-        let last_assignment = existing
-            .lines()
-            .map(str::trim)
-            .rfind(|line| line.starts_with("export AGENT_BUS_PEER="));
-        if last_assignment == Some(target_line.as_str()) {
-            return;
+    let existing_bytes = std::fs::read(dest).ok();
+
+    let mut clean_lines: Vec<String> = Vec::new();
+    if let Some(ref raw) = existing_bytes {
+        let stripped: Vec<u8> = raw.iter().copied().filter(|&b| b != 0).collect();
+        let text = String::from_utf8_lossy(&stripped);
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with("export AGENT_BUS_PEER=") {
+                continue;
+            }
+            clean_lines.push(line.to_string());
         }
     }
-    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(env_file) {
-        let _ = writeln!(file, "{target_line}");
+    clean_lines.push(target_line);
+
+    let mut desired = clean_lines.join("\n");
+    desired.push('\n');
+
+    if existing_bytes.as_deref() == Some(desired.as_bytes()) {
+        return;
+    }
+
+    let Some(parent) = dest.parent() else {
+        return;
+    };
+    let pid = std::process::id();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_path = parent.join(format!(".agent-bus-env-{pid}-{nanos:x}.tmp"));
+
+    let existing_perms = std::fs::metadata(dest).ok().map(|m| m.permissions());
+    let write_ok = (|| -> io::Result<()> {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)?;
+        file.write_all(desired.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        if let Some(perms) = existing_perms {
+            let _ = std::fs::set_permissions(&tmp_path, perms);
+        }
+        std::fs::rename(&tmp_path, dest)?;
+        Ok(())
+    })();
+
+    if write_ok.is_err() {
+        let _ = std::fs::remove_file(&tmp_path);
     }
 }
 

@@ -1357,3 +1357,53 @@ fn hook_session_start_reuses_existing_peer_across_compact_and_cwd_change() {
         "session-end must remove all peers sharing session_id"
     );
 }
+
+#[test]
+fn hook_claude_env_file_heals_nul_bytes_and_deduplicates_peer_exports() {
+    let bus = TempBusDir::new("hook-claude-env-heal");
+    let env_file = bus.path().join("sessionstart-hook-0.sh");
+
+    // Seed a crash-corrupted CLAUDE_ENV_FILE containing duplicate AGENT_BUS_PEER lines,
+    // a separate unrelated export that must be preserved, and a run of NUL bytes.
+    let mut corrupted = Vec::new();
+    corrupted.extend_from_slice(b"export OTHER_VAR='keep-me'\n");
+    corrupted.extend_from_slice(b"export AGENT_BUS_PEER='claude-old-name-9c44'\n");
+    corrupted.extend_from_slice(b"export AGENT_BUS_PEER='claude-old-name-9c44'\n");
+    corrupted.extend_from_slice(&[0u8; 40]);
+    corrupted.extend_from_slice(b"export AGENT_BUS_PEER='claude-main-ws'\n");
+    fs::write(&env_file, &corrupted).expect("write corrupted env file");
+
+    let (reg_out, _) = bus.run_json(&[
+        "register",
+        "claude-main-ws",
+        "--kind",
+        "claude",
+        "--session-id",
+        "9c44-c8db-49c9",
+        "--json",
+    ]);
+    assert!(reg_out.status.success());
+
+    let mut cmd = bus.cmd();
+    cmd.env("CLAUDE_ENV_FILE", &env_file)
+        .args(["hook", "session-start", "--harness", "claude"]);
+    let out = run_with_stdin(
+        &mut cmd,
+        br#"{"session_id":"9c44-c8db-49c9","cwd":"/tmp/other","source":"resume"}"#,
+    );
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let healed = fs::read(&env_file).expect("read healed env file");
+    assert!(
+        !healed.contains(&0),
+        "healed CLAUDE_ENV_FILE must contain zero NUL bytes: {healed:?}"
+    );
+    assert_eq!(
+        String::from_utf8(healed).expect("valid utf8"),
+        "export OTHER_VAR='keep-me'\nexport AGENT_BUS_PEER='claude-main-ws'\n"
+    );
+}
